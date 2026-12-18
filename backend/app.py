@@ -1,0 +1,128 @@
+from flask import Flask, jsonify, request, send_from_directory
+from flask_cors import CORS
+from config import Config
+from models import db, bcrypt, Admin, Student
+import os
+from dotenv import load_dotenv
+from sqlalchemy import text
+load_dotenv(override=True)
+
+def create_app():
+    app = Flask(__name__, static_folder='../frontend/build', static_url_path='')
+    app.config.from_object(Config)
+
+    CORS(app)
+    db.init_app(app)
+    bcrypt.init_app(app)
+
+    from routes.auth import auth_bp
+    from routes.student import student_bp
+    from routes.admin import admin_bp
+    from routes.quiz import quiz_bp
+    from routes.report import report_bp
+    from routes.studyverse import studyverse_bp
+    from routes.communication_coach import communication_coach_bp
+    from routes.codearena import codearena_bp
+    from routes.college import college_bp
+
+    app.register_blueprint(auth_bp, url_prefix='/api/auth')
+    app.register_blueprint(student_bp, url_prefix='/api/student')
+    app.register_blueprint(admin_bp, url_prefix='/api/admin')
+    app.register_blueprint(quiz_bp, url_prefix='/api/quiz')
+    app.register_blueprint(report_bp, url_prefix='/api/report')
+    app.register_blueprint(studyverse_bp, url_prefix='/api/studyverse')
+    app.register_blueprint(communication_coach_bp, url_prefix='/api/communication-coach')
+    app.register_blueprint(codearena_bp, url_prefix='/api/codearena')
+    app.register_blueprint(college_bp, url_prefix='/api/college')
+
+    # Create any newly added tables (e.g. StudyVerse study plans) without
+    # altering or removing existing tables/records.
+    with app.app_context():
+        db.create_all()
+
+    @app.route('/api/health')
+    def health_check():
+        return jsonify({'status': 'healthy', 'message': 'PadiMate API is running'})
+
+    @app.route('/', defaults={'path': ''})
+    @app.route('/<path:path>')
+    def serve_react(path):
+        if path and os.path.exists(os.path.join(app.static_folder, path)):
+            return send_from_directory(app.static_folder, path)
+        return send_from_directory(app.static_folder, 'index.html')
+
+    # Flask's built-in static route (static_url_path='') can claim page URLs
+    # like /codearena and 404 instead of reaching serve_react. For GET page
+    # routes (no file extension, not under /api) serve the SPA entry point;
+    # genuine API 404s are untouched.
+    @app.errorhandler(404)
+    def spa_fallback(err):
+        if (request.method == 'GET' and not request.path.startswith('/api/')
+                and '.' not in os.path.basename(request.path)):
+            index = os.path.join(app.static_folder, 'index.html')
+            if os.path.isfile(index):
+                return send_from_directory(app.static_folder, 'index.html')
+        return err
+
+    return app
+
+app = create_app()
+
+def add_column_if_not_exists(table, column_def):
+    try:
+        db.session.execute(text(f'ALTER TABLE {table} ADD COLUMN {column_def}'))
+        db.session.commit()
+    except Exception:
+        pass
+
+if __name__ == '__main__':
+    with app.app_context():
+        db.create_all()
+        add_column_if_not_exists('students', 'last_login DATETIME')
+        add_column_if_not_exists('students', 'phone_number VARCHAR(20)')
+        add_column_if_not_exists('admin', 'email VARCHAR(100)')
+        # Full-screen assessment / malpractice tracking columns
+        add_column_if_not_exists('results', 'is_malpractice BOOLEAN DEFAULT 0')
+        add_column_if_not_exists('results', 'malpractice_reason VARCHAR(300)')
+        add_column_if_not_exists('results', 'violation_count INTEGER DEFAULT 0')
+        add_column_if_not_exists('quiz_attempts', 'violation_count INTEGER DEFAULT 0')
+        add_column_if_not_exists('quiz_attempts', 'termination_reason VARCHAR(300)')
+        add_column_if_not_exists('quiz_attempts', 'created_at DATETIME')
+        # AI Tutor projects grouping
+        add_column_if_not_exists('chat_sessions', 'project_id INTEGER')
+        # CodeArena categories / web problems / hints
+        add_column_if_not_exists('code_problems', 'category VARCHAR(60)')
+        add_column_if_not_exists('code_problems', 'kind VARCHAR(20)')
+        add_column_if_not_exists('code_problems', 'hints TEXT')
+        add_column_if_not_exists('code_problems', 'checks JSON')
+        # CodeArena V2 malpractice outcome on submissions
+        add_column_if_not_exists('code_submissions', 'is_malpractice BOOLEAN DEFAULT 0')
+        add_column_if_not_exists('code_submissions', 'violation_count INTEGER DEFAULT 0')
+        add_column_if_not_exists('code_submissions', 'malpractice_reason VARCHAR(300)')
+        # Password-reset token storage (hashed) for student accounts
+        add_column_if_not_exists('students', 'reset_token_hash VARCHAR(255)')
+        add_column_if_not_exists('students', 'reset_expires_at DATETIME')
+        # College Assessment multi-tenancy columns
+        add_column_if_not_exists('students', 'college_id INTEGER')
+        add_column_if_not_exists('students', 'department VARCHAR(100)')
+        add_column_if_not_exists('students', 'year VARCHAR(20)')
+        add_column_if_not_exists('students', 'section VARCHAR(20)')
+        add_column_if_not_exists('admin', "role VARCHAR(20) DEFAULT 'superadmin'")
+        add_column_if_not_exists('admin', 'college_id INTEGER')
+        add_column_if_not_exists('admin', 'department VARCHAR(100)')
+        add_column_if_not_exists('admin', 'can_create_assessments BOOLEAN DEFAULT 0')
+        add_column_if_not_exists('college_assessments', "status VARCHAR(20) DEFAULT 'published'")
+        add_column_if_not_exists('college_assessments', 'assigned_student_ids JSON')
+        add_column_if_not_exists('college_questions', 'assessment_id INTEGER')
+        existing_admin = Admin.query.filter_by(username='admin').first()
+        if existing_admin and not existing_admin.email:
+            existing_admin.email = 'admin@padimate.com'
+            db.session.commit()
+            print('Default admin email set: admin@padimate.com')
+        if not existing_admin:
+            admin = Admin(username='admin', email='admin@padimate.com')
+            admin.set_password('admin123')
+            db.session.add(admin)
+            print('Default admin created: admin / admin123')
+        db.session.commit()
+    app.run(debug=True, host='0.0.0.0', port=5000)

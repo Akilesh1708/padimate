@@ -1,0 +1,228 @@
+from flask import Blueprint, request, jsonify, current_app
+from models import db, Student, Admin
+import jwt
+from config import Config
+from datetime import datetime, timedelta
+import hashlib
+import os
+import re
+import secrets
+
+auth_bp = Blueprint('auth', __name__)
+
+
+def generate_token(user_id, role='student', expires_seconds=None):
+    seconds = expires_seconds if expires_seconds is not None else Config.JWT_ACCESS_TOKEN_EXPIRES
+    payload = {
+        'user_id': user_id,
+        'role': role,
+        'exp': datetime.utcnow() + timedelta(seconds=seconds)
+    }
+    return jwt.encode(payload, Config.JWT_SECRET_KEY, algorithm='HS256')
+
+
+def _normalize_email(email):
+    return (email or '').strip().lower()
+
+
+def _hash_token(token):
+    return hashlib.sha256(token.encode('utf-8')).hexdigest()
+
+def validate_email(email):
+    pattern = r'^[\w\.-]+@[\w\.-]+\.\w+$'
+    return re.match(pattern, email) is not None
+
+@auth_bp.route('/register', methods=['POST'])
+def register():
+    data = request.get_json(silent=True) or {}
+    # Preferred: separate first/last names. Legacy clients may send 'name'.
+    first_name = (data.get('first_name') or '').strip()
+    last_name = (data.get('last_name') or '').strip()
+    full_name = (data.get('name') or '').strip()
+    if first_name or last_name:
+        full_name = f"{first_name} {last_name}".strip()
+    email = _normalize_email(data.get('email', ''))
+    phone_number = (data.get('phone_number') or '').strip()
+    password = data.get('password', '') or ''
+
+    if not full_name or not email or not password:
+        return jsonify({'error': 'First name, last name, email and password are required'}), 400
+
+    if not validate_email(email):
+        return jsonify({'error': 'Invalid email format'}), 400
+
+    if len(password) < 8:
+        return jsonify({'error': 'Password must be at least 8 characters'}), 400
+
+    existing = Student.query.filter_by(email=email).first()
+    if existing:
+        return jsonify({'error': 'Email already registered'}), 409  # frontend adds Sign In / reset-password guidance
+
+    # Optional college assignment at registration so college assessments
+    # targeted at this student's college/department/year/section can
+    # appear in their Assessment section.
+    college_id = data.get('college_id') or None
+    if college_id:
+        try:
+            college_id = int(college_id)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Invalid college selected'}), 400
+        from models import College
+        if not College.query.get(college_id):
+            return jsonify({'error': 'Selected college not found'}), 400
+
+    student = Student(
+        name=full_name, email=email, phone_number=phone_number,
+        college_id=college_id,
+        department=(data.get('department') or '').strip() or None,
+        year=str(data.get('year') or '').strip() or None,
+        section=str(data.get('section') or '').strip() or None,
+    )
+    student.set_password(password)  # bcrypt-hashed, never stored in plain text
+    db.session.add(student)
+    db.session.commit()
+
+    return jsonify({
+        'message': 'Registration successful. Please sign in.',
+        'student': {'id': student.id, 'name': student.name, 'email': student.email},
+    }), 201
+
+@auth_bp.route('/login', methods=['POST'])
+def login():
+    data = request.get_json(silent=True) or {}
+    email = _normalize_email(data.get('email', ''))
+    password = data.get('password', '') or ''
+
+    if not email or not password:
+        return jsonify({'error': 'Email and password are required'}), 400
+
+    # Real accounts only: no hardcoded/default credentials, no auto-creation.
+    student = Student.query.filter_by(email=email).first()
+    if not student or not student.check_password(password):
+        return jsonify({'error': 'Invalid email or password'}), 401
+
+    student.last_login = datetime.utcnow()
+    db.session.commit()
+    # Remember-me: 30-day token; otherwise the configured default (1 day).
+    expires = 30 * 24 * 3600 if data.get('remember_me') else None
+    token = generate_token(student.id, 'student', expires_seconds=expires)
+    return jsonify({
+        'message': 'Login successful',
+        'token': token,
+        'student': {
+            'id': student.id,
+            'name': student.name,
+            'email': student.email,
+        }
+    }), 200
+
+
+@auth_bp.route('/forgot-password', methods=['POST'])
+def forgot_password():
+    """Start a password reset. Always returns the same generic message so
+    account existence is not leaked. When SMTP is configured the reset link
+    is emailed; in local debug mode the token is also returned/logged so
+    the flow can be tested without a mail server."""
+    data = request.get_json(silent=True) or {}
+    email = _normalize_email(data.get('email', ''))
+    generic = {'message': 'If an account exists for this email, a password reset link has been sent.'}
+    if not email or not validate_email(email):
+        return jsonify(generic), 200
+
+    student = Student.query.filter_by(email=email).first()
+    if not student:
+        commit_needed = False
+        return jsonify(generic), 200
+
+    token = secrets.token_urlsafe(32)
+    student.reset_token_hash = _hash_token(token)
+    student.reset_expires_at = datetime.utcnow() + timedelta(hours=1)
+    db.session.commit()
+
+    frontend_base = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173')
+    reset_link = f"{frontend_base}/forgot-password?token={token}"
+    smtp_host = os.getenv('SMTP_HOST', '')
+    if smtp_host:
+        try:
+            import smtplib
+            from email.message import EmailMessage
+            smtp_port = int(os.getenv('SMTP_PORT', '587'))
+            msg = EmailMessage()
+            msg['Subject'] = 'Padimate password reset'
+            msg['From'] = os.getenv('SMTP_FROM', 'no-reply@padimate.local')
+            msg['To'] = student.email
+            msg.set_content(
+                f"Hello {student.name},\n\n"
+                f"Use this link within 1 hour to reset your Padimate password:\n{reset_link}\n\n"
+                f"If you did not request this, ignore this email.")
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as server:
+                smtp_user = os.getenv('SMTP_USERNAME', '')
+                smtp_pass = os.getenv('SMTP_PASSWORD', '')
+                if smtp_user:
+                    server.starttls()
+                    server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        except Exception as exc:
+            print(f'[auth] reset email failed for {email}: {exc}', flush=True)
+    else:
+        print(f'[auth] password reset link for {email}: {reset_link}', flush=True)
+
+    response = dict(generic)
+    if current_app.debug and not smtp_host:
+        response['dev_reset_token'] = token
+    return jsonify(response), 200
+
+
+@auth_bp.route('/reset-password', methods=['POST'])
+def reset_password():
+    data = request.get_json(silent=True) or {}
+    token = (data.get('token') or '').strip()
+    password = data.get('password', '') or ''
+    if not token or not password:
+        return jsonify({'error': 'Reset token and new password are required'}), 400
+    if len(password) < 8:
+        return jsonify({'error': 'Password must be at least 8 characters'}), 400
+
+    student = Student.query.filter_by(reset_token_hash=_hash_token(token)).first()
+    if (not student or not student.reset_expires_at
+            or student.reset_expires_at < datetime.utcnow()):
+        return jsonify({'error': 'Invalid or expired reset token'}), 400
+
+    student.set_password(password)
+    student.reset_token_hash = None
+    student.reset_expires_at = None
+    db.session.commit()
+    return jsonify({'message': 'Password reset successful. Please sign in.'}), 200
+
+@auth_bp.route('/admin/login', methods=['POST'])
+def admin_login():
+    data = request.get_json()
+    email = data.get('email', '').strip().lower()
+    password = data.get('password', '')
+
+    if not email or not password:
+        return jsonify({'error': 'Email and password are required'}), 400
+
+    admin = Admin.query.filter_by(email=email).first()
+    if not admin or not admin.check_password(password):
+        return jsonify({'error': 'Invalid email or password'}), 401
+
+    # Legacy platform admins (role null/'superadmin') keep the 'admin'
+    # token role so existing admin pages keep working; college-scoped
+    # accounts carry their own role ('college_admin' | 'faculty').
+    role = admin.role or 'superadmin'
+    token_role = 'admin' if role in ('superadmin', 'admin') else role
+    token = generate_token(admin.id, token_role)
+    return jsonify({
+        'message': 'Admin login successful',
+        'token': token,
+        'admin': {
+            'id': admin.id,
+            'username': admin.username,
+            'email': admin.email,
+            'role': role,
+            'college_id': admin.college_id,
+            'department': admin.department,
+            'can_create_assessments': bool(admin.can_create_assessments),
+        }
+    }), 200
