@@ -612,6 +612,136 @@ def delete_question(question_id):
     return jsonify({'success': True}), 200
 
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+def _parse_uploaded_questions(upload):
+    """Read a CSV/Excel upload into normalized question dicts.
+
+    Returns (rows, error_message). Row dicts carry raw field values plus
+    'row' (spreadsheet row number). Shared by the bulk-upload endpoint
+    and the parse-only preview endpoint (which saves nothing).
+    """
+    if not upload or not upload.filename:
+        return None, 'No file uploaded'
+    filename = upload.filename.lower()
+    if not filename.endswith(('.csv', '.xlsx', '.xls')):
+        return None, 'Only CSV or Excel (.csv, .xlsx, .xls) files are supported'
+    raw = upload.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        return None, 'File is too large (max 10 MB)'
+    if not raw.strip():
+        return None, 'Uploaded file is empty'
+    rows = []
+    try:
+        if filename.endswith('.csv'):
+            text = raw.decode('utf-8-sig', errors='replace')
+            reader = csv.DictReader(io.StringIO(text))
+            if not reader.fieldnames:
+                return None, 'CSV file has no header row'
+            rows = list(reader)
+        else:
+            from openpyxl import load_workbook
+            wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+            ws = wb.active
+            values = list(ws.iter_rows(values_only=True))
+            if not values:
+                return None, 'Spreadsheet is empty'
+            headers = [str(h).strip() if h is not None else '' for h in values[0]]
+            for row in values[1:]:
+                rows.append({headers[i]: row[i] for i in range(min(len(headers), len(row)))})
+    except Exception as exc:
+        return None, f'Could not read this file: {exc}'
+
+    normalized = []
+    for idx, row in enumerate(rows, start=2):
+        entry = {field: pick(row, keys) for field, keys in _QUESTION_ALIASES.items()}
+        entry['row'] = idx
+        normalized.append(entry)
+    return normalized, None
+
+
+_QUESTION_ALIASES = {
+    'question_text': ('question', 'question_text', 'question text'),
+    'option_a': ('option_a', 'option a', 'a', 'option1'),
+    'option_b': ('option_b', 'option b', 'b', 'option2'),
+    'option_c': ('option_c', 'option c', 'c', 'option3'),
+    'option_d': ('option_d', 'option d', 'd', 'option4'),
+    'correct_option': ('correct_answer', 'correct_option', 'correct answer', 'answer', 'correct'),
+    'explanation': ('explanation', 'solution'),
+    'difficulty': ('difficulty', 'level'),
+    'subject': ('subject',),
+    'topic': ('topic', 'chapter'),
+    'qtype': ('type', 'qtype', 'question_type', 'question type'),
+}
+
+
+def pick(row, keys):
+    lowered = {str(k).strip().lower(): v for k, v in row.items() if k is not None}
+    for key in keys:
+        if key in lowered and lowered[key] not in (None, ''):
+            return str(lowered[key]).strip()
+    return ''
+
+
+@college_bp.route('/questions/parse-upload', methods=['POST'])
+def parse_questions_preview():
+    """Parse an uploaded CSV/Excel file for preview. Saves nothing:
+    the teacher reviews/edits rows, then imports via create_question
+    so every question is linked to the selected assessment."""
+    admin, role, err = _require_admin()
+    if err:
+        return err
+    rows, problem = _parse_uploaded_questions(request.files.get('file'))
+    if problem:
+        return _error(problem)
+    if not rows:
+        return _error('No question rows found in this file')
+    out = []
+    for entry in rows:
+        data = {k: v for k, v in entry.items() if k != 'row'}
+        fields, vproblem = _validate_mcq_fields(data)
+        qtype = (data.get('qtype') or 'mcq').strip().lower()
+        if qtype not in QTYPES:
+            qtype = 'mcq'
+        item = {
+            'row': entry['row'],
+            'subject': data.get('subject', ''),
+            'qtype': qtype,
+            'question_text': data.get('question_text', ''),
+            'option_a': data.get('option_a', ''),
+            'option_b': data.get('option_b', ''),
+            'option_c': data.get('option_c', ''),
+            'option_d': data.get('option_d', ''),
+            'correct_option': (fields or {}).get('correct_option') or (data.get('correct_option', '') or '').strip().upper(),
+            'error': vproblem,
+        }
+        if not item['question_text'].strip() and not any(item[k].strip() for k in ('option_a', 'option_b', 'option_c', 'option_d')):
+            item['error'] = 'Blank row'
+        out.append(item)
+    return jsonify({'rows': out, 'total_rows': len(out)}), 200
+
+
+@college_bp.route('/questions/sample-template', methods=['GET'])
+def download_question_template():
+    """Sample .xlsx template with the exact expected columns."""
+    admin, role, err = _require_admin()
+    if err:
+        return err
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(['Subject', 'Type', 'Question', 'Option A', 'Option B', 'Option C', 'Option D', 'Correct Answer'])
+    ws.append(['Aptitude', 'MCQ', 'What is 10 + 20?', '20', '30', '40', '50', 'B'])
+    ws.append(['Java', 'MCQ', 'Which keyword creates a class?', 'function', 'define', 'class', 'create', 'C'])
+    ws.append(['DBMS', 'MCQ', 'What is SQL?', 'Language', 'OS', 'Browser', 'Compiler', 'A'])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                     as_attachment=True, download_name='padimate-question-template.xlsx')
+
+
 @college_bp.route('/questions/upload', methods=['POST'])
 def upload_questions():
     """Bulk-create MCQ questions from CSV or Excel (.xlsx).
@@ -628,56 +758,14 @@ def upload_questions():
     college_id = _scope_college_id(admin, role, request.args.get('college_id', type=int) or (request.form.get('college_id') and int(request.form['college_id'])))
     if not college_id:
         return _error('college_id is required')
-    upload = request.files.get('file')
-    if not upload or not upload.filename:
-        return _error('No file uploaded')
-    filename = upload.filename.lower()
-    raw = upload.read()
-    rows = []
-    try:
-        if filename.endswith('.csv'):
-            text = raw.decode('utf-8-sig', errors='replace')
-            reader = csv.DictReader(io.StringIO(text))
-            rows = list(reader)
-        elif filename.endswith(('.xlsx', '.xls')):
-            from openpyxl import load_workbook
-            wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-            ws = wb.active
-            values = list(ws.iter_rows(values_only=True))
-            if not values:
-                return _error('Spreadsheet is empty')
-            headers = [str(h).strip() if h is not None else '' for h in values[0]]
-            for row in values[1:]:
-                rows.append({headers[i]: row[i] for i in range(min(len(headers), len(row)))})
-        else:
-            return _error('Only CSV or Excel (.xlsx) files are supported')
-    except Exception as exc:
-        return _error(f'Could not read this file: {exc}')
-
-    aliases = {
-        'question_text': ('question', 'question_text', 'question text'),
-        'option_a': ('option_a', 'option a', 'a', 'option1'),
-        'option_b': ('option_b', 'option b', 'b', 'option2'),
-        'option_c': ('option_c', 'option c', 'c', 'option3'),
-        'option_d': ('option_d', 'option d', 'd', 'option4'),
-        'correct_option': ('correct_answer', 'correct_option', 'correct answer', 'answer', 'correct'),
-        'explanation': ('explanation', 'solution'),
-        'difficulty': ('difficulty', 'level'),
-        'subject': ('subject',),
-        'topic': ('topic', 'chapter'),
-        'qtype': ('type', 'qtype', 'question_type', 'question type'),
-    }
-
-    def pick(row, keys):
-        lowered = {str(k).strip().lower(): v for k, v in row.items() if k is not None}
-        for key in keys:
-            if key in lowered and lowered[key] not in (None, ''):
-                return str(lowered[key]).strip()
-        return ''
+    parsed, problem = _parse_uploaded_questions(request.files.get('file'))
+    if problem:
+        return _error(problem)
+    rows = parsed
 
     created, errors = 0, []
     for idx, row in enumerate(rows, start=2):
-        data = {field: pick(row, keys) for field, keys in aliases.items()}
+        data = {field: row.get(field, '') for field in _QUESTION_ALIASES}
         fields, problem = _validate_mcq_fields(data)
         if problem:
             errors.append({'row': idx, 'error': problem})

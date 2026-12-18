@@ -47,6 +47,11 @@ function CollegeAdminDashboard() {
   const [assessmentQuestions, setAssessmentQuestions] = useState([]);
   const [editing, setEditing] = useState(null); // {id, ...fields}
   const [finishing, setFinishing] = useState(false);
+  const [qbMode, setQbMode] = useState('manual'); // manual | upload
+  const [uploadFile, setUploadFile] = useState(null);
+  const [parsing, setParsing] = useState(false);
+  const [previewRows, setPreviewRows] = useState([]);
+  const [importing, setImporting] = useState(false);
 
   const flash = (msg) => { setMessage(msg); setError(''); setTimeout(() => setMessage(''), 7000); };
   const fail = (msg) => { setError(msg); setMessage(''); };
@@ -197,6 +202,112 @@ function CollegeAdminDashboard() {
       loadAssessmentQuestions(currentAssessment.id);
     } finally {
       setSaving(false);
+    }
+  };
+
+  // ---------- CSV / Excel upload: parse -> preview/edit -> import ----------
+  const onFileChosen = (e) => {
+    const file = e.target.files?.[0] || null;
+    setUploadFile(file);
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx') && !lower.endsWith('.xls')) {
+      fail('Only CSV or Excel (.csv, .xlsx, .xls) files are supported.');
+      setUploadFile(null);
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      fail('File is too large (max 10 MB).');
+      setUploadFile(null);
+      e.target.value = '';
+    }
+  };
+
+  const parseUpload = async () => {
+    if (!uploadFile || parsing || importing) return;
+    setParsing(true);
+    setError('');
+    try {
+      const form = new FormData();
+      form.append('file', uploadFile);
+      const res = await collegeAPI.parseQuestionUpload(form);
+      const rows = (res.data.rows || []).filter(
+        (r) => r.question_text?.trim() || r.option_a?.trim() || r.error !== 'Blank row',
+      );
+      if (rows.length === 0) {
+        fail('No question rows found in this file.');
+        return;
+      }
+      setPreviewRows(rows);
+      flash(`${rows.length} row(s) extracted. Review and edit them, then click Import Questions. Nothing is saved yet.`);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not read this file. Please check the format and try again.');
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const downloadTemplate = async () => {
+    try {
+      const res = await collegeAPI.downloadQuestionTemplate();
+      const url = window.URL.createObjectURL(new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'padimate-question-template.xlsx';
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not download the sample template.');
+    }
+  };
+
+  const updatePreviewRow = (idx, field, value) => {
+    setPreviewRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [field]: value } : r)));
+  };
+
+  const importPreview = async () => {
+    if (importing || previewRows.length === 0 || !currentAssessment) return;
+    const rows = previewRows.map((r) => ({
+      subject: String(r.subject || '').trim() || currentAssessment.subject || '',
+      qtype: r.qtype || 'mcq',
+      question_text: String(r.question_text || '').trim(),
+      option_a: String(r.option_a || '').trim(),
+      option_b: String(r.option_b || '').trim(),
+      option_c: String(r.option_c || '').trim(),
+      option_d: String(r.option_d || '').trim(),
+      correct_option: String(r.correct_option || '').toUpperCase(),
+    }));
+    for (let i = 0; i < rows.length; i++) {
+      const problem = validateFields(rows[i], `Row ${previewRows[i].row}`);
+      if (problem) {
+        setPreviewRows((prev) => prev.map((r, j) => (j === i ? { ...r, error: problem } : r)));
+        return fail(problem);
+      }
+    }
+    setImporting(true);
+    setError('');
+    let saved = 0;
+    try {
+      for (let i = 0; i < rows.length; i++) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await collegeAPI.createQuestion({ ...rows[i], assessment_id: currentAssessment.id });
+          saved++;
+        } catch (err) {
+          fail(`Row ${previewRows[i].row}: ${err?.response?.data?.error || 'could not be imported.'} ${saved} question(s) were imported before this error.`);
+          loadAssessmentQuestions(currentAssessment.id);
+          return;
+        }
+      }
+      flash(`${saved} question(s) imported successfully into "${currentAssessment.name}".`);
+      setPreviewRows([]);
+      setUploadFile(null);
+      loadAssessmentQuestions(currentAssessment.id);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -436,6 +547,44 @@ function CollegeAdminDashboard() {
                       <i className="bi bi-question-circle me-2" style={{ color: '#4F46E5' }}></i>
                       Question Bank — {currentAssessment.name}
                     </h5>
+                    <div className="d-flex gap-2 flex-wrap mb-3">
+                      <button type="button" className={`btn btn-sm ${qbMode === 'manual' ? 'btn-primary' : 'btn-outline-secondary'}`}
+                        style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
+                        disabled={importing} onClick={() => setQbMode('manual')}>
+                        <i className="bi bi-pencil-square me-1"></i>Add Questions Manually
+                      </button>
+                      <button type="button" className={`btn btn-sm ${qbMode === 'upload' ? 'btn-primary' : 'btn-outline-secondary'}`}
+                        style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
+                        disabled={importing} onClick={() => setQbMode('upload')}>
+                        <i className="bi bi-file-earmark-arrow-up me-1"></i>Upload Questions Using CSV / Excel
+                      </button>
+                    </div>
+
+                    {qbMode === 'upload' && (
+                      <div className="p-3 mb-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e5e7eb' }}>
+                        <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
+                          <input type="file" accept=".csv,.xlsx,.xls" disabled={parsing || importing}
+                            onChange={onFileChosen} style={{ fontSize: 13 }} />
+                          <button type="button" className="btn btn-primary btn-sm" style={{ borderRadius: 10, fontSize: 13 }}
+                            disabled={!uploadFile || parsing || importing} onClick={parseUpload}>
+                            {parsing
+                              ? <span><span className="spinner-border spinner-border-sm me-2"></span>Reading file…</span>
+                              : <span><i className="bi bi-upload me-1"></i>Upload CSV / Excel File</span>}
+                          </button>
+                          <button type="button" className="btn btn-outline-success btn-sm" style={{ borderRadius: 10, fontSize: 13 }}
+                            disabled={importing} onClick={downloadTemplate}>
+                            <i className="bi bi-download me-1"></i>Download Sample Excel Template
+                          </button>
+                        </div>
+                        {uploadFile && <div className="text-muted mb-1" style={{ fontSize: 12.5 }}>Selected: {uploadFile.name}</div>}
+                        <p className="text-muted mb-0" style={{ fontSize: 12.5 }}>
+                          Columns: Subject | Type | Question | Option A | Option B | Option C | Option D | Correct Answer (A, B, C or D).
+                          The file is only previewed first — nothing is saved until you click Import Questions.
+                        </p>
+                      </div>
+                    )}
+
+                    {qbMode === 'manual' && (<>
                     <div className="d-flex align-items-end gap-2 flex-wrap mb-3">
                       <div style={{ width: 240 }}>
                         <label className="form-label fw-semibold" style={{ fontSize: 12.5 }}>Number of Questions</label>
@@ -452,10 +601,93 @@ function CollegeAdminDashboard() {
                       Enter how many questions to add, click Generate Questions, fill every form, then click Add Questions.
                       Every question is linked to Assessment #{currentAssessment.id}. You can add more questions later before finishing.
                     </p>
+                    </>)}
                   </div>
                 </div>
 
-                {forms.map((f, idx) => (
+                {qbMode === 'upload' && previewRows.length > 0 && (
+                  <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
+                    <div className="card-body p-4">
+                      <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
+                        <h5 className="fw-bold mb-0" style={{ fontSize: 15 }}>
+                          <i className="bi bi-eye me-2" style={{ color: '#4F46E5' }}></i>Preview — {previewRows.length} question(s)
+                        </h5>
+                        <span className="text-muted" style={{ fontSize: 12.5 }}>Review and edit below. Nothing is saved until you click Import Questions.</span>
+                      </div>
+                      <div className="table-responsive">
+                        <table className="table table-bordered align-middle" style={{ fontSize: 12.5 }}>
+                          <thead>
+                            <tr>
+                              <th style={{ minWidth: 44 }}>Row</th>
+                              <th style={{ minWidth: 110 }}>Subject</th>
+                              <th style={{ minWidth: 110 }}>Type</th>
+                              <th style={{ minWidth: 200 }}>Question</th>
+                              <th style={{ minWidth: 100 }}>Option A</th>
+                              <th style={{ minWidth: 100 }}>Option B</th>
+                              <th style={{ minWidth: 100 }}>Option C</th>
+                              <th style={{ minWidth: 100 }}>Option D</th>
+                              <th style={{ minWidth: 90 }}>Correct</th>
+                              <th style={{ minWidth: 150 }}>Error</th>
+                              <th style={{ minWidth: 44 }}></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {previewRows.map((r, i) => (
+                              <tr key={`${r.row}-${i}`}>
+                                <td className="fw-bold">{r.row}</td>
+                                <td><input className="form-control form-control-sm" style={fld} value={r.subject} disabled={importing}
+                                  onChange={(e) => updatePreviewRow(i, 'subject', e.target.value)} placeholder={currentAssessment.subject} /></td>
+                                <td>
+                                  <select className="form-control form-control-sm" style={fld} value={r.qtype} disabled={importing}
+                                    onChange={(e) => updatePreviewRow(i, 'qtype', e.target.value)}>
+                                    {QTYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                                  </select>
+                                </td>
+                                <td><textarea className="form-control form-control-sm" style={fld} rows={2} value={r.question_text} disabled={importing}
+                                  onChange={(e) => updatePreviewRow(i, 'question_text', e.target.value)} /></td>
+                                {['option_a', 'option_b', 'option_c', 'option_d'].map((field) => (
+                                  <td key={field}><input className="form-control form-control-sm" style={fld} value={r[field]} disabled={importing}
+                                    onChange={(e) => updatePreviewRow(i, field, e.target.value)} /></td>
+                                ))}
+                                <td>
+                                  <select className="form-control form-control-sm" style={fld}
+                                    value={['A', 'B', 'C', 'D'].includes(String(r.correct_option || '').toUpperCase()) ? String(r.correct_option).toUpperCase() : ''}
+                                    disabled={importing} onChange={(e) => updatePreviewRow(i, 'correct_option', e.target.value)}>
+                                    <option value="">Select</option>
+                                    {['A', 'B', 'C', 'D'].map((o) => <option key={o} value={o}>Option {o}</option>)}
+                                  </select>
+                                </td>
+                                <td>{r.error ? <span className="text-danger fw-semibold">{r.error}</span> : <span className="text-success">OK</span>}</td>
+                                <td>
+                                  <button type="button" className="btn btn-sm btn-outline-danger" style={{ borderRadius: 8 }}
+                                    disabled={importing} title="Remove row"
+                                    onClick={() => setPreviewRows((prev) => prev.filter((_, j) => j !== i))}>
+                                    <i className="bi bi-trash"></i>
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="d-flex gap-2 flex-wrap mt-3">
+                        <button type="button" className="btn btn-success px-4 py-2" disabled={importing} onClick={importPreview}
+                          style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
+                          {importing
+                            ? <span><span className="spinner-border spinner-border-sm me-2"></span>Importing…</span>
+                            : <span><i className="bi bi-download me-2"></i>Import Questions</span>}
+                        </button>
+                        <button type="button" className="btn btn-outline-secondary px-3 py-2" disabled={importing}
+                          style={{ borderRadius: 10, fontSize: 13 }}
+                          onClick={() => { setPreviewRows([]); setUploadFile(null); }}>
+                          Cancel Upload
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {qbMode === 'manual' && forms.map((f, idx) => (
                   <div key={idx} className="card mb-3" style={{ borderRadius: 16, border: 'none' }}>
                     <div className="card-body p-4">
                       <div className="fw-bold mb-3" style={{ fontSize: 14 }}>
@@ -466,7 +698,7 @@ function CollegeAdminDashboard() {
                   </div>
                 ))}
 
-                {forms.length > 0 && (
+                {qbMode === 'manual' && forms.length > 0 && (
                   <button type="button" className="btn btn-success px-4 py-2 mb-4" disabled={saving} onClick={saveAll}
                     style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
                     {saving
