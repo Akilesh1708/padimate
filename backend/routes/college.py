@@ -1025,6 +1025,7 @@ def delete_assessment(assessment_id):
     if scope_err:
         return scope_err
     CollegeAssessmentSubmission.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
+    CollegeAssessmentAttempt.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
     CollegeAssessmentQuestion.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
     db.session.delete(assessment)
     db.session.commit()
