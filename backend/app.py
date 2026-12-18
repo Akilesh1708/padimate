@@ -125,4 +125,5 @@ if __name__ == '__main__':
             db.session.add(admin)
             print('Default admin created: admin / admin123')
         db.session.commit()
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    import os
+    app.run(debug=True, host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
