@@ -1,0 +1,44 @@
+name: Build check + Vercel auto-deploy
+
+# Permanent workflow: every push to main is build-checked, then deployed
+# to Vercel production automatically (step runs only when the VERCEL_TOKEN
+# / VERCEL_ORG_ID / VERCEL_PROJECT_ID secrets are configured).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend build check
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Backend syntax check
+        run: python -m py_compile backend/app.py backend/models.py backend/routes/*.py backend/chat_tutor.py
+
+      - name: Deploy to Vercel (production)
+        if: ${{ secrets.VERCEL_TOKEN != '' }}
+        working-directory: frontend
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          npm i -g vercel
+          vercel pull --yes --environment=production
+          vercel build --prod
+          vercel deploy --prebuilt --prod

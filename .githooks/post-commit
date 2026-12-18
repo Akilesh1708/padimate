@@ -1,0 +1,11 @@
+#!/bin/sh
+# Permanent PADIMATE workflow: every commit is pushed to GitHub main
+# automatically (plain push only - never force). The push triggers the
+# GitHub Actions pipeline (.github/workflows/deploy.yml), which
+# build-checks and deploys to Vercel production.
+# Enable once per clone with: git config core.hooksPath .githooks
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+if [ "$branch" = "main" ]; then
+  echo "[auto-push] Pushing to origin/main ..."
+  git push origin main || echo "[auto-push] Push failed - run: git push origin main"
+fi
