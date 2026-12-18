@@ -12,47 +12,44 @@ const QTYPES = [
 ];
 
 const fld = { fontSize: 13, borderRadius: 10 };
-const blankForm = () => ({
-  subject: '', qtype: 'mcq', question_text: '',
+const blankForm = (subject = '') => ({
+  subject, qtype: 'mcq', question_text: '',
   option_a: '', option_b: '', option_c: '', option_d: '', correct_option: 'A',
 });
+const emptyAssessmentForm = () => ({
+  name: '', subject: '', duration_minutes: '', passing_marks: '', start_at: '', end_at: '',
+});
 
-// College Admin Dashboard - Question Bank module.
-// Teacher enters how many questions to add, clicks Generate Questions to
-// see exactly that many blank forms, fills them, then Add Questions saves
-// every question to the database. Repeatable any number of times; saved
-// questions are never overwritten.
+// College Admin Dashboard workflow:
+//  Step 1: Create Assessment (details saved first, status = draft)
+//  Step 2: Start Assessment -> opens Question Bank for that Assessment ID
+//  Step 3: Generate N question forms -> Add Questions (linked to the ID)
+//  Step 4: Review questions (edit/delete) -> Finish Assessment (published,
+//          so it appears in the Student Dashboard Assessment module)
 function CollegeAdminDashboard() {
   const user = getUser();
   const role = user?.role === 'admin' ? 'superadmin' : user?.role;
   const isSuper = role === 'superadmin';
 
+  const [view, setView] = useState('create'); // create | questions
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [colleges, setColleges] = useState([]);
   const [selectedCollegeId, setSelectedCollegeId] = useState(user?.college_id || '');
 
+  const [assessmentForm, setAssessmentForm] = useState(emptyAssessmentForm());
+  const [creating, setCreating] = useState(false);
+  const [currentAssessment, setCurrentAssessment] = useState(null);
+
   const [countInput, setCountInput] = useState('');
   const [forms, setForms] = useState([]);
   const [saving, setSaving] = useState(false);
-  const [savedQuestions, setSavedQuestions] = useState([]);
+  const [assessmentQuestions, setAssessmentQuestions] = useState([]);
+  const [editing, setEditing] = useState(null); // {id, ...fields}
+  const [finishing, setFinishing] = useState(false);
 
-  const scopeParams = useCallback(() => (
-    isSuper && selectedCollegeId ? { college_id: Number(selectedCollegeId) } : {}
-  ), [isSuper, selectedCollegeId]);
-
-  const flash = (msg) => { setMessage(msg); setError(''); setTimeout(() => setMessage(''), 6000); };
+  const flash = (msg) => { setMessage(msg); setError(''); setTimeout(() => setMessage(''), 7000); };
   const fail = (msg) => { setError(msg); setMessage(''); };
-
-  const loadQuestions = useCallback(async () => {
-    try {
-      const res = await collegeAPI.listQuestions(scopeParams());
-      setSavedQuestions(res.data.questions || []);
-    } catch (err) {
-      fail(err?.response?.data?.error || 'Failed to load saved questions.');
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopeParams]);
 
   useEffect(() => {
     collegeAPI.listColleges()
@@ -66,7 +63,16 @@ function CollegeAdminDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => { loadQuestions(); }, [loadQuestions]);
+  const loadAssessmentQuestions = useCallback(async (assessmentId) => {
+    if (!assessmentId) return;
+    try {
+      const res = await collegeAPI.listQuestions({ assessment_id: assessmentId });
+      setAssessmentQuestions(res.data.questions || []);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Failed to load assessment questions.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!user || !['admin', 'college_admin', 'faculty'].includes(user.role)) {
     return <Navigate to="/college-admin/login" replace />;
@@ -76,56 +82,88 @@ function CollegeAdminDashboard() {
     ? (colleges.find((c) => String(c.id) === String(selectedCollegeId))?.name || 'College Admin')
     : (colleges.find((c) => c.id === user.college_id)?.name || 'College Admin Dashboard');
 
+  // ---------- Step 1/2: Create Assessment -> Question Bank ----------
+  const toUtcIso = (v) => (v ? new Date(v).toISOString() : '');
+
+  const startAssessment = async (e) => {
+    e.preventDefault();
+    if (creating) return;
+    const f = assessmentForm;
+    if (!f.name.trim()) return fail('Assessment Name is required.');
+    if (!f.subject.trim()) return fail('Subject is required.');
+    const duration = Number(f.duration_minutes);
+    if (!Number.isInteger(duration) || duration < 1) return fail('Duration must be a valid number of minutes (1 or more).');
+    const passing = Number(f.passing_marks);
+    if (f.passing_marks === '' || Number.isNaN(passing) || passing < 0) return fail('Passing Marks must be a valid number (0 or more).');
+    if (!f.start_at) return fail('Start Date & Time is required.');
+    if (!f.end_at) return fail('End Date & Time is required.');
+    if (!(new Date(f.end_at) > new Date(f.start_at))) return fail('End Date & Time must be later than Start Date & Time.');
+    if (isSuper && !selectedCollegeId) return fail('Please select a college first.');
+
+    setCreating(true);
+    setError('');
+    try {
+      const res = await collegeAPI.createAssessment({
+        name: f.name.trim(),
+        subject: f.subject.trim(),
+        department: '',
+        year: '',
+        section: '',
+        duration_minutes: duration,
+        passing_marks: passing,
+        start_at: toUtcIso(f.start_at),
+        end_at: toUtcIso(f.end_at),
+        status: 'draft',
+        result_visible: true,
+        questions: [],
+        college_id: isSuper ? Number(selectedCollegeId) : undefined,
+      });
+      setCurrentAssessment(res.data);
+      setAssessmentQuestions([]);
+      setForms([]);
+      setCountInput('');
+      setEditing(null);
+      setView('questions');
+      flash(`Assessment "${res.data.name}" created (ID #${res.data.id}). Now add its questions below.`);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not create the assessment.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  // ---------- Step 3: Question Bank for the current assessment ----------
   const generateForms = () => {
     if (saving) return;
     const n = Number(countInput);
-    if (!Number.isInteger(n) || n < 1) {
-      fail('Enter a valid number of questions (1 or more).');
-      return;
-    }
-    if (n > 500) {
-      fail('Please enter 500 or fewer questions at a time.');
-      return;
-    }
+    if (!Number.isInteger(n) || n < 1) return fail('Enter a valid number of questions (1 or more).');
+    if (n > 500) return fail('Please enter 500 or fewer questions at a time.');
     setError('');
-    setForms(Array.from({ length: n }, blankForm));
+    setForms(Array.from({ length: n }, () => blankForm(currentAssessment?.subject || '')));
   };
 
   const updateForm = (idx, field, value) => {
-    setForms((prev) => prev.map((f, i) => (i === idx ? { ...f, [field]: value } : f)));
+    setForms((prev) => prev.map((x, i) => (i === idx ? { ...x, [field]: value } : x)));
   };
 
-  const validateAll = () => {
-    for (let i = 0; i < forms.length; i++) {
-      const f = forms[i];
-      const checks = [
-        ['subject', 'Subject'],
-        ['question_text', 'Question'],
-        ['option_a', 'Option A'],
-        ['option_b', 'Option B'],
-        ['option_c', 'Option C'],
-        ['option_d', 'Option D'],
-      ];
-      for (const [field, label] of checks) {
-        if (!String(f[field] || '').trim()) return `Question ${i + 1}: ${label} is required.`;
-      }
-      if (!['A', 'B', 'C', 'D'].includes(f.correct_option)) {
-        return `Question ${i + 1}: Correct Answer must be A, B, C or D.`;
-      }
+  const validateFields = (x, label) => {
+    const checks = [
+      ['subject', 'Subject'], ['question_text', 'Question'],
+      ['option_a', 'Option A'], ['option_b', 'Option B'],
+      ['option_c', 'Option C'], ['option_d', 'Option D'],
+    ];
+    for (const [field, name] of checks) {
+      if (!String(x[field] || '').trim()) return `${label}: ${name} is required.`;
     }
+    if (!['A', 'B', 'C', 'D'].includes(x.correct_option)) return `${label}: Correct Answer must be A, B, C or D.`;
     return null;
   };
 
   const saveAll = async () => {
-    if (saving || forms.length === 0) return;
-    const problem = validateAll();
-    if (problem) {
-      fail(problem);
-      return;
-    }
-    if (isSuper && !selectedCollegeId) {
-      fail('Please select a college first.');
-      return;
+    if (saving || forms.length === 0 || !currentAssessment) return;
+    for (let i = 0; i < forms.length; i++) {
+      const problem = validateFields(forms[i], `Question ${i + 1}`);
+      if (problem) return fail(problem);
     }
     setSaving(true);
     setError('');
@@ -144,27 +182,131 @@ function CollegeAdminDashboard() {
             option_c: f.option_c.trim(),
             option_d: f.option_d.trim(),
             correct_option: f.correct_option,
-            college_id: isSuper ? Number(selectedCollegeId) : undefined,
+            assessment_id: currentAssessment.id,
           });
           saved++;
         } catch (err) {
           fail(`Question ${i + 1}: ${err?.response?.data?.error || 'could not be saved.'} ${saved} question(s) were saved before this error.`);
-          loadQuestions();
+          loadAssessmentQuestions(currentAssessment.id);
           return;
         }
       }
-      flash(`${saved} question(s) added successfully.`);
+      flash(`${saved} question(s) added successfully to "${currentAssessment.name}".`);
       setForms([]);
       setCountInput('');
-      loadQuestions();
+      loadAssessmentQuestions(currentAssessment.id);
     } finally {
       setSaving(false);
     }
   };
 
-  const inp = (idx, field, props = {}) => (
-    <input className="form-control" style={fld} value={forms[idx][field]}
-      onChange={(e) => updateForm(idx, field, e.target.value)} {...props} />
+  // ---------- Step 4: edit / delete / finish ----------
+  const startEdit = (q) => {
+    setEditing({
+      id: q.id, subject: q.subject || '', qtype: q.qtype || 'mcq',
+      question_text: q.question_text, option_a: q.option_a, option_b: q.option_b,
+      option_c: q.option_c, option_d: q.option_d, correct_option: q.correct_option,
+    });
+    setError('');
+  };
+
+  const saveEdit = async () => {
+    if (!editing || saving) return;
+    const problem = validateFields(editing, 'Question');
+    if (problem) return fail(problem);
+    setSaving(true);
+    try {
+      await collegeAPI.updateQuestion(editing.id, { ...editing, assessment_id: currentAssessment.id });
+      flash('Question updated.');
+      setEditing(null);
+      loadAssessmentQuestions(currentAssessment.id);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not update the question.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeQuestion = async (q) => {
+    if (saving) return;
+    if (!window.confirm('Delete this question from the assessment?')) return;
+    try {
+      await collegeAPI.deleteQuestion(q.id);
+      flash('Question deleted.');
+      if (editing?.id === q.id) setEditing(null);
+      loadAssessmentQuestions(currentAssessment.id);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not delete the question.');
+    }
+  };
+
+  const finishAssessment = async () => {
+    if (!currentAssessment || finishing) return;
+    if (assessmentQuestions.length === 0) {
+      return fail('Add at least one question before finishing the assessment.');
+    }
+    if (!window.confirm(`Finish "${currentAssessment.name}" with ${assessmentQuestions.length} question(s)? It will become available to students in this college.`)) return;
+    setFinishing(true);
+    try {
+      const res = await collegeAPI.updateAssessment(currentAssessment.id, { status: 'published' });
+      flash(`Assessment "${res.data.name}" is ready — students of this college can now see and attend it in their Assessment module.`);
+      setCurrentAssessment(null);
+      setAssessmentQuestions([]);
+      setForms([]);
+      setCountInput('');
+      setEditing(null);
+      setAssessmentForm(emptyAssessmentForm());
+      setView('create');
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not finish the assessment.');
+    } finally {
+      setFinishing(false);
+    }
+  };
+
+  const inp = (obj, field, setObj, props = {}) => (
+    <input className="form-control" style={fld} value={obj[field] ?? ''}
+      onChange={(e) => setObj({ ...obj, [field]: e.target.value })} {...props} />
+  );
+
+  const questionFields = (obj, setObj, disabled) => (
+    <>
+      <div className="row g-2 mb-2">
+        <div className="col-md-3">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Subject</label>
+          <input className="form-control" style={fld} value={obj.subject} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, subject: e.target.value })} placeholder="e.g. Mathematics" />
+        </div>
+        <div className="col-md-3">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Type</label>
+          <select className="form-control" style={fld} value={obj.qtype} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, qtype: e.target.value })}>
+            {QTYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </select>
+        </div>
+        <div className="col-md-6">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Question</label>
+          <textarea className="form-control" style={fld} rows={2} value={obj.question_text} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, question_text: e.target.value })} placeholder="Enter the question" />
+        </div>
+      </div>
+      <div className="row g-2">
+        {['option_a', 'option_b', 'option_c', 'option_d'].map((field, i) => (
+          <div key={field} className="col-md-3">
+            <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Option {['A', 'B', 'C', 'D'][i]}</label>
+            <input className="form-control" style={fld} value={obj[field]} disabled={disabled}
+              onChange={(e) => setObj({ ...obj, [field]: e.target.value })} placeholder={`Option ${['A', 'B', 'C', 'D'][i]}`} />
+          </div>
+        ))}
+        <div className="col-md-3">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Correct Answer</label>
+          <select className="form-control" style={fld} value={obj.correct_option} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, correct_option: e.target.value })}>
+            {['A', 'B', 'C', 'D'].map((o) => <option key={o} value={o}>Option {o}</option>)}
+          </select>
+        </div>
+      </div>
+    </>
   );
 
   return (
@@ -196,110 +338,201 @@ function CollegeAdminDashboard() {
         {message && <div className="alert alert-success py-2" style={{ fontSize: 13 }}>{message}</div>}
         {error && <div className="alert alert-danger py-2" style={{ fontSize: 13 }}>{error}</div>}
 
-        <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
-          <div className="card-body p-4">
-            <div className="d-flex align-items-center gap-2 mb-3 flex-wrap">
-              <h5 className="fw-bold mb-0" style={{ fontSize: 16 }}>
-                <i className="bi bi-question-circle me-2" style={{ color: '#4F46E5' }}></i>Question Bank
-              </h5>
-              <span className="badge bg-primary ms-auto">{savedQuestions.length} saved questions</span>
-            </div>
-
-            <div className="d-flex align-items-end gap-2 flex-wrap mb-3">
-              <div style={{ width: 240 }}>
-                <label className="form-label fw-semibold" style={{ fontSize: 12.5 }}>Number of Questions</label>
-                <input type="number" min="1" className="form-control" style={fld} placeholder="Enter number"
-                  value={countInput} disabled={saving}
-                  onChange={(e) => setCountInput(e.target.value)} />
-              </div>
-              <button type="button" className="btn btn-primary btn-sm" style={{ borderRadius: 10, fontSize: 13 }}
-                disabled={saving} onClick={generateForms}>
-                <i className="bi bi-ui-plus-square me-1"></i>Generate Questions
-              </button>
-            </div>
-            <p className="text-muted mb-0" style={{ fontSize: 12.5 }}>
-              Enter how many questions you want to add, click Generate Questions, fill every form, then click Add Questions.
-              You can repeat this process any number of times — previously saved questions stay in the bank below.
-            </p>
-          </div>
+        <div className="d-flex gap-2 flex-wrap mb-4">
+          <button type="button" disabled={view === 'create'}
+            className={`btn btn-sm ${view === 'create' ? 'btn-primary' : 'btn-outline-secondary'}`}
+            style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
+            onClick={() => setView('create')}>
+            <i className="bi bi-clipboard-plus me-1"></i>Create Assessment
+          </button>
+          <button type="button" disabled={view === 'questions'}
+            className={`btn btn-sm ${view === 'questions' ? 'btn-primary' : 'btn-outline-secondary'}`}
+            style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
+            onClick={() => setView('questions')}>
+            <i className="bi bi-question-circle me-1"></i>Question Bank
+          </button>
         </div>
 
-        {forms.map((f, idx) => (
-          <div key={idx} className="card mb-3" style={{ borderRadius: 16, border: 'none' }}>
+        {view === 'create' && (
+          <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
             <div className="card-body p-4">
-              <div className="fw-bold mb-3" style={{ fontSize: 14 }}>
-                <span className="badge bg-primary me-2">Question {idx + 1}</span>
-              </div>
-              <div className="row g-2 mb-2">
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Subject</label>
-                  {inp(idx, 'subject', { placeholder: 'e.g. Mathematics', disabled: saving })}
-                </div>
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Type</label>
-                  <select className="form-control" style={fld} value={f.qtype} disabled={saving}
-                    onChange={(e) => updateForm(idx, 'qtype', e.target.value)}>
-                    {QTYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-                  </select>
-                </div>
-                <div className="col-md-6">
-                  <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Question</label>
-                  <textarea className="form-control" style={fld} rows={2} value={f.question_text} disabled={saving}
-                    onChange={(e) => updateForm(idx, 'question_text', e.target.value)} placeholder="Enter the question" />
-                </div>
-              </div>
-              <div className="row g-2">
-                {['option_a', 'option_b', 'option_c', 'option_d'].map((field, i) => (
-                  <div key={field} className="col-md-3">
-                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Option {['A', 'B', 'C', 'D'][i]}</label>
-                    {inp(idx, field, { placeholder: `Option ${['A', 'B', 'C', 'D'][i]}`, disabled: saving })}
+              <h5 className="fw-bold mb-3" style={{ fontSize: 16 }}>
+                <i className="bi bi-clipboard-plus me-2" style={{ color: '#4F46E5' }}></i>Create Assessment
+              </h5>
+              <form onSubmit={startAssessment}>
+                <div className="row g-2 mb-2">
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Assessment Name *</label>
+                    {inp(assessmentForm, 'name', setAssessmentForm, { required: true, placeholder: 'e.g. Midterm Maths Test' })}
                   </div>
-                ))}
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Correct Answer</label>
-                  <select className="form-control" style={fld} value={f.correct_option} disabled={saving}
-                    onChange={(e) => updateForm(idx, 'correct_option', e.target.value)}>
-                    {['A', 'B', 'C', 'D'].map((o) => <option key={o} value={o}>Option {o}</option>)}
-                  </select>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Subject *</label>
+                    {inp(assessmentForm, 'subject', setAssessmentForm, { required: true, placeholder: 'e.g. Mathematics' })}
+                  </div>
+                  <div className="col-md-2">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Duration (Minutes) *</label>
+                    <input type="number" min="1" className="form-control" style={fld} value={assessmentForm.duration_minutes}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, duration_minutes: e.target.value })} placeholder="60" />
+                  </div>
+                  <div className="col-md-2">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Passing Marks *</label>
+                    <input type="number" min="0" step="any" className="form-control" style={fld} value={assessmentForm.passing_marks}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, passing_marks: e.target.value })} placeholder="0" />
+                  </div>
                 </div>
-              </div>
+                <div className="row g-2 mb-3">
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Start Date &amp; Time *</label>
+                    <input type="datetime-local" className="form-control" style={fld} value={assessmentForm.start_at}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, start_at: e.target.value })} />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>End Date &amp; Time *</label>
+                    <input type="datetime-local" className="form-control" style={fld} value={assessmentForm.end_at}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, end_at: e.target.value })} />
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-primary px-4 py-2" disabled={creating}
+                  style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
+                  {creating
+                    ? <span><span className="spinner-border spinner-border-sm me-2"></span>Creating…</span>
+                    : <span><i className="bi bi-play-circle me-2"></i>Start Assessment</span>}
+                </button>
+              </form>
+              <p className="text-muted mt-3 mb-0" style={{ fontSize: 12.5 }}>
+                Clicking Start Assessment saves the assessment and opens its Question Bank, where you add the questions for this assessment.
+              </p>
             </div>
           </div>
-        ))}
-
-        {forms.length > 0 && (
-          <button type="button" className="btn btn-success px-4 py-2 mb-4" disabled={saving} onClick={saveAll}
-            style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
-            {saving
-              ? <span><span className="spinner-border spinner-border-sm me-2"></span>Saving questions…</span>
-              : <span><i className="bi bi-check2-circle me-2"></i>Add Questions</span>}
-          </button>
         )}
 
-        <div className="card" style={{ borderRadius: 16, border: 'none' }}>
-          <div className="card-body p-4">
-            <h5 className="fw-bold mb-3" style={{ fontSize: 15 }}>
-              <i className="bi bi-collection me-2" style={{ color: '#4F46E5' }}></i>Saved Questions
-              <span className="badge bg-primary ms-2">{savedQuestions.length}</span>
-            </h5>
-            {savedQuestions.map((q) => (
-              <div key={q.id} className="py-3" style={{ borderBottom: '1px solid #f3f4f6' }}>
-                <div className="d-flex gap-2 flex-wrap mb-1">
-                  <span className="badge" style={{ background: '#e0e7ff', color: '#4F46E5', fontSize: 11 }}>{q.qtype}</span>
-                  <span className="badge bg-light text-dark" style={{ fontSize: 11 }}>{q.subject || '—'}</span>
+        {view === 'questions' && (
+          <>
+            {currentAssessment ? (
+              <div className="card mb-4" style={{ borderRadius: 16, border: '2px solid #4F46E5' }}>
+                <div className="card-body p-4 d-flex align-items-center gap-3 flex-wrap">
+                  <div className="flex-grow-1" style={{ minWidth: 200 }}>
+                    <div className="small text-muted fw-semibold">ASSESSMENT #{currentAssessment.id}</div>
+                    <div className="fw-bold" style={{ fontSize: 17 }}>{currentAssessment.name}</div>
+                    <div className="text-muted" style={{ fontSize: 13 }}>{currentAssessment.subject}</div>
+                  </div>
+                  <span className="badge bg-secondary" style={{ fontSize: 12 }}>{currentAssessment.status === 'draft' ? 'Draft — finish to publish' : 'Published'}</span>
+                  <span className="badge bg-primary" style={{ fontSize: 12 }}>{assessmentQuestions.length} question(s) added</span>
                 </div>
-                <div className="fw-semibold" style={{ fontSize: 13.5 }}>{q.question_text}</div>
-                <div className="text-muted" style={{ fontSize: 12.5 }}>
-                  A) {q.option_a} &nbsp; B) {q.option_b} &nbsp; C) {q.option_c} &nbsp; D) {q.option_d}
-                </div>
-                <div style={{ fontSize: 12, color: '#047857' }}>Correct: {q.correct_option}</div>
               </div>
-            ))}
-            {savedQuestions.length === 0 && (
-              <p className="text-muted mb-0" style={{ fontSize: 13 }}>No questions saved yet — generate forms above and click Add Questions.</p>
+            ) : (
+              <div className="alert alert-info py-2" style={{ fontSize: 13 }}>
+                No assessment is selected. Create an assessment first — its Question Bank opens automatically after you click Start Assessment.
+                <button type="button" className="btn btn-sm btn-primary ms-3" style={{ borderRadius: 8, fontSize: 12 }}
+                  onClick={() => setView('create')}>Create Assessment</button>
+              </div>
             )}
-          </div>
-        </div>
+
+            {currentAssessment && (
+              <>
+                <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
+                  <div className="card-body p-4">
+                    <h5 className="fw-bold mb-3" style={{ fontSize: 16 }}>
+                      <i className="bi bi-question-circle me-2" style={{ color: '#4F46E5' }}></i>
+                      Question Bank — {currentAssessment.name}
+                    </h5>
+                    <div className="d-flex align-items-end gap-2 flex-wrap mb-3">
+                      <div style={{ width: 240 }}>
+                        <label className="form-label fw-semibold" style={{ fontSize: 12.5 }}>Number of Questions</label>
+                        <input type="number" min="1" className="form-control" style={fld} placeholder="Enter number"
+                          value={countInput} disabled={saving}
+                          onChange={(e) => setCountInput(e.target.value)} />
+                      </div>
+                      <button type="button" className="btn btn-primary btn-sm" style={{ borderRadius: 10, fontSize: 13 }}
+                        disabled={saving} onClick={generateForms}>
+                        <i className="bi bi-ui-plus-square me-1"></i>Generate Questions
+                      </button>
+                    </div>
+                    <p className="text-muted mb-0" style={{ fontSize: 12.5 }}>
+                      Enter how many questions to add, click Generate Questions, fill every form, then click Add Questions.
+                      Every question is linked to Assessment #{currentAssessment.id}. You can add more questions later before finishing.
+                    </p>
+                  </div>
+                </div>
+
+                {forms.map((f, idx) => (
+                  <div key={idx} className="card mb-3" style={{ borderRadius: 16, border: 'none' }}>
+                    <div className="card-body p-4">
+                      <div className="fw-bold mb-3" style={{ fontSize: 14 }}>
+                        <span className="badge bg-primary me-2">Question {idx + 1}</span>
+                      </div>
+                      {questionFields(f, (next) => setForms((prev) => prev.map((x, i) => (i === idx ? next : x))), saving)}
+                    </div>
+                  </div>
+                ))}
+
+                {forms.length > 0 && (
+                  <button type="button" className="btn btn-success px-4 py-2 mb-4" disabled={saving} onClick={saveAll}
+                    style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
+                    {saving
+                      ? <span><span className="spinner-border spinner-border-sm me-2"></span>Saving questions…</span>
+                      : <span><i className="bi bi-check2-circle me-2"></i>Add Questions</span>}
+                  </button>
+                )}
+
+                <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
+                  <div className="card-body p-4">
+                    <h5 className="fw-bold mb-1" style={{ fontSize: 15 }}>
+                      <i className="bi bi-collection me-2" style={{ color: '#4F46E5' }}></i>
+                      Questions in this Assessment
+                      <span className="badge bg-primary ms-2">{assessmentQuestions.length}</span>
+                    </h5>
+                    <p className="text-muted mb-3" style={{ fontSize: 12.5 }}>Total questions: {assessmentQuestions.length}</p>
+
+                    {editing && (
+                      <div className="p-3 mb-3 rounded-3" style={{ background: '#eef2ff', border: '1px solid #c7d2fe' }}>
+                        <div className="fw-bold mb-2" style={{ fontSize: 13.5 }}>Edit Question</div>
+                        {questionFields(editing, setEditing, saving)}
+                        <div className="d-flex gap-2 mt-3">
+                          <button type="button" className="btn btn-primary btn-sm" style={{ borderRadius: 8, fontSize: 12.5 }}
+                            disabled={saving} onClick={saveEdit}>Save Changes</button>
+                          <button type="button" className="btn btn-outline-secondary btn-sm" style={{ borderRadius: 8, fontSize: 12.5 }}
+                            disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
+                        </div>
+                      </div>
+                    )}
+
+                    {assessmentQuestions.map((q, i) => (
+                      <div key={q.id} className="py-3" style={{ borderBottom: '1px solid #f3f4f6' }}>
+                        <div className="d-flex gap-2 align-items-start flex-wrap">
+                          <span className="badge bg-primary" style={{ fontSize: 11 }}>Q{i + 1}</span>
+                          <span className="badge" style={{ background: '#e0e7ff', color: '#4F46E5', fontSize: 11 }}>{q.qtype}</span>
+                          <span className="badge bg-light text-dark" style={{ fontSize: 11 }}>{q.subject || '—'}</span>
+                          <span className="ms-auto d-flex gap-1">
+                            <button type="button" className="btn btn-sm btn-outline-primary" style={{ borderRadius: 8, fontSize: 12 }}
+                              disabled={saving} onClick={() => startEdit(q)}><i className="bi bi-pencil me-1"></i>Edit</button>
+                            <button type="button" className="btn btn-sm btn-outline-danger" style={{ borderRadius: 8, fontSize: 12 }}
+                              disabled={saving} onClick={() => removeQuestion(q)}><i className="bi bi-trash me-1"></i>Delete</button>
+                          </span>
+                        </div>
+                        <div className="fw-semibold mt-1" style={{ fontSize: 13.5 }}>{q.question_text}</div>
+                        <div className="text-muted" style={{ fontSize: 12.5 }}>
+                          A) {q.option_a} &nbsp; B) {q.option_b} &nbsp; C) {q.option_c} &nbsp; D) {q.option_d}
+                        </div>
+                        <div style={{ fontSize: 12, color: '#047857' }}>Correct: {q.correct_option}</div>
+                      </div>
+                    ))}
+                    {assessmentQuestions.length === 0 && (
+                      <p className="text-muted mb-0" style={{ fontSize: 13 }}>No questions added yet — generate forms above and click Add Questions.</p>
+                    )}
+                  </div>
+                </div>
+
+                <button type="button" className="btn btn-primary px-4 py-2 mb-4" disabled={finishing || saving} onClick={finishAssessment}
+                  style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
+                  {finishing
+                    ? <span><span className="spinner-border spinner-border-sm me-2"></span>Finishing…</span>
+                    : <span><i className="bi bi-flag-fill me-2"></i>Finish Assessment</span>}
+                </button>
+              </>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
