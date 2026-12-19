@@ -175,8 +175,10 @@ function CollegeAdminDashboard() {
       setCountInput('');
       setPreviewRows([]);
       setEditing(null);
-      setView('questions');
-      flash(`Assessment "${res.data.name}" created (ID #${res.data.id}). Now add its questions below.`);
+      // Stay on Assessment Details: the teacher now clicks the
+      // Start Assessment button (shown below) to open the Question Bank
+      // for this saved Assessment ID.
+      flash(`Assessment "${res.data.name}" created successfully (ID #${res.data.id}). Click Start Assessment to add its questions.`);
     } catch (err) {
       fail(err?.response?.data?.error || 'Could not create the assessment.');
     } finally {
@@ -558,13 +560,26 @@ function CollegeAdminDashboard() {
                 <button type="submit" className="btn btn-primary px-4 py-2" disabled={creating}
                   style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
                   {creating
-                    ? <span><span className="spinner-border spinner-border-sm me-2"></span>Creating…</span>
-                    : <span><i className="bi bi-play-circle me-2"></i>Start Assessment</span>}
+                    ? <span><span className="spinner-border spinner-border-sm me-2"></span>Adding…</span>
+                    : <span><i className="bi bi-plus-lg me-2"></i>Add Assessment</span>}
                 </button>
               </form>
               <p className="text-muted mt-3 mb-0" style={{ fontSize: 12.5 }}>
-                Clicking Start Assessment saves the assessment and opens its Question Bank, where you add the questions for this assessment.
+                Clicking Add Assessment saves the assessment and generates its Assessment ID. Then click Start Assessment to open its Question Bank.
               </p>
+              {currentAssessment && (
+                <div className="alert alert-success mt-3 mb-0 py-3 d-flex align-items-center gap-3 flex-wrap" style={{ fontSize: 13.5, borderRadius: 12 }}>
+                  <div className="flex-grow-1">
+                    <span className="fw-bold">Assessment created successfully</span>
+                    <span className="text-muted"> — {currentAssessment.name} · {currentAssessment.subject} · ID #{currentAssessment.id}</span>
+                  </div>
+                  <button type="button" className="btn btn-primary px-4 py-2" disabled={creating}
+                    style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}
+                    onClick={() => setView('questions')}>
+                    <i className="bi bi-play-circle me-2"></i>Start Assessment
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
