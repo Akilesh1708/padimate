@@ -936,6 +936,14 @@ def _link_question_to_assessment(question, assessment, marks=1):
             assessment_id=assessment.id, kind='mcq', question_id=question.id,
             marks=float(marks or 1)))
     _recompute_total(assessment)
+    # Visibility fix: once questions are saved into a draft assessment it
+    # becomes a completed, usable assessment - publish it so eligible
+    # students see it in Dashboard -> Assessment without needing the
+    # separate Finish step to happen first. (Finish remains available
+    # and simply re-publishes; the start/end window still gates timing,
+    # and college/dept/year/section assignment still gates eligibility.)
+    if (assessment.status or 'published') != 'published':
+        assessment.status = 'published'
 
 
 def _validate_assessment_questions(college_id, items):
