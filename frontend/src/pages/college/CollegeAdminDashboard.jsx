@@ -591,16 +591,9 @@ function CollegeAdminDashboard() {
                 </div>
               </div>
             ) : (
-              <div className="alert alert-info py-2" style={{ fontSize: 13 }}>
+              <div className="alert alert-warning py-3" style={{ fontSize: 13.5 }}>
                 <div className="d-flex align-items-center gap-2 flex-wrap">
-                  <span>No assessment is selected. Create a new assessment, or open an existing one:</span>
-                  <select className="form-select form-select-sm" style={{ width: 280, fontSize: 13 }} value=""
-                    onChange={(e) => { if (e.target.value) openAssessment(e.target.value); }}>
-                    <option value="">Select an assessment…</option>
-                    {assessmentsList.map((a) => (
-                      <option key={a.id} value={a.id}>{a.name} (#{a.id}) — {a.question_count || 0} question(s)</option>
-                    ))}
-                  </select>
+                  <span className="fw-semibold">Please create an assessment first to access the Question Bank.</span>
                   <button type="button" className="btn btn-sm btn-primary" style={{ borderRadius: 8, fontSize: 12 }}
                     onClick={() => setView('create')}>Create Assessment</button>
                 </div>

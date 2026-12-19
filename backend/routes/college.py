@@ -510,16 +510,16 @@ def create_question():
     qtype = (data.get('qtype') or 'mcq').strip().lower()
     if qtype not in QTYPES:
         return _error(f'qtype must be one of {sorted(QTYPES)}')
-    # Optional: link the new question to a selected assessment (Question
-    # Bank workflow: create assessment first, then add questions to it).
-    assessment = None
-    if data.get('assessment_id'):
-        try:
-            assessment = CollegeAssessment.query.get(int(data['assessment_id']))
-        except (TypeError, ValueError):
-            assessment = None
-        if not assessment or assessment.college_id != college_id:
-            return _error('Selected assessment not found in this college', 404)
+    # Required: every question must belong to an assessment created first
+    # in the same college (Question Bank workflow enforcement).
+    if not data.get('assessment_id'):
+        return _error('assessment_id is required — create an assessment first to add questions', 400)
+    try:
+        assessment = CollegeAssessment.query.get(int(data['assessment_id']))
+    except (TypeError, ValueError):
+        assessment = None
+    if not assessment or assessment.college_id != college_id:
+        return _error('Selected assessment not found in this college', 404)
     question = CollegeQuestion(
         college_id=college_id, created_by=admin.id, qtype=qtype,
         subject=(data.get('subject') or '').strip(),
@@ -758,6 +758,13 @@ def upload_questions():
     college_id = _scope_college_id(admin, role, request.args.get('college_id', type=int) or (request.form.get('college_id') and int(request.form['college_id'])))
     if not college_id:
         return _error('college_id is required')
+    # Required: bulk uploads are also tied to a previously created assessment.
+    assessment_id = request.args.get('assessment_id', type=int) or (request.form.get('assessment_id') and int(request.form['assessment_id']))
+    if not assessment_id:
+        return _error('assessment_id is required — create an assessment first to add questions', 400)
+    assessment = CollegeAssessment.query.get(assessment_id)
+    if not assessment or assessment.college_id != college_id:
+        return _error('Selected assessment not found in this college', 404)
     parsed, problem = _parse_uploaded_questions(request.files.get('file'))
     if problem:
         return _error(problem)
@@ -776,11 +783,15 @@ def upload_questions():
         difficulty = (data.get('difficulty') or 'Easy').strip()
         if difficulty not in DIFFICULTIES:
             difficulty = 'Easy'
-        db.session.add(CollegeQuestion(
+        question = CollegeQuestion(
             college_id=college_id, created_by=admin.id, qtype=qtype,
             subject=data.get('subject', ''), topic=data.get('topic', ''),
             difficulty=difficulty,
-            explanation=data.get('explanation') or None, **fields))
+            explanation=data.get('explanation') or None,
+            assessment_id=assessment.id, **fields)
+        db.session.add(question)
+        db.session.flush()
+        _link_question_to_assessment(question, assessment, 1)
         created += 1
     db.session.commit()
     return jsonify({'created': created, 'skipped': len(errors), 'errors': errors[:50],
