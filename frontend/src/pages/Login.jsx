@@ -91,7 +91,10 @@ function Login() {
         navigate('/dashboard');
       }
     } catch (err) {
-      setError(err.response?.data?.error || 'Invalid email or password');
+      // No response at all usually means the backend server is not
+      // running/reachable - say so instead of blaming the credentials.
+      setError(err.response?.data?.error
+        || 'Cannot connect to the server. Please make sure PADIMATE backend is running, then try again.');
     } finally {
       setLoading(false);
     }
