@@ -106,6 +106,7 @@ function CollegeAdminDashboard() {
       setCountInput('');
       setPreviewRows([]);
       setEditing(null);
+      setQbMode('manual');
       setView('questions');
       loadAssessmentQuestions(a.id);
     } catch (err) {
@@ -516,7 +517,16 @@ function CollegeAdminDashboard() {
           <button type="button" disabled={view === 'questions'}
             className={`btn btn-sm ${view === 'questions' ? 'btn-primary' : 'btn-outline-secondary'}`}
             style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
-            onClick={() => setView('questions')}>
+            onClick={() => {
+              if (!currentAssessment) {
+                // Restricted: redirect to Assessment Details with the required message.
+                setView('create');
+                fail('Please create an assessment first to access the Question Bank.');
+              } else {
+                setQbMode('manual');
+                setView('questions');
+              }
+            }}>
             <i className="bi bi-question-circle me-1"></i>Question Bank
           </button>
         </div>
@@ -578,7 +588,7 @@ function CollegeAdminDashboard() {
                   </div>
                   <button type="button" className="btn btn-primary px-4 py-2" disabled={creating}
                     style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}
-                    onClick={() => setView('questions')}>
+                    onClick={() => { setQbMode('manual'); setView('questions'); }}>
                     <i className="bi bi-play-circle me-2"></i>Start Assessment
                   </button>
                 </div>
