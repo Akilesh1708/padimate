@@ -40,6 +40,7 @@ function CollegeAdminDashboard() {
   const [assessmentForm, setAssessmentForm] = useState(emptyAssessmentForm());
   const [creating, setCreating] = useState(false);
   const [currentAssessment, setCurrentAssessment] = useState(null);
+  const [assessmentsList, setAssessmentsList] = useState([]);
 
   const [countInput, setCountInput] = useState('');
   const [forms, setForms] = useState([]);
@@ -76,6 +77,49 @@ function CollegeAdminDashboard() {
     } catch (err) {
       fail(err?.response?.data?.error || 'Failed to load assessment questions.');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadAssessmentsList = useCallback(async () => {
+    try {
+      const params = isSuper && selectedCollegeId ? { college_id: Number(selectedCollegeId) } : {};
+      const res = await collegeAPI.listAssessments(params);
+      setAssessmentsList(res.data.assessments || []);
+    } catch (err) {
+      // Selector is a convenience; the main flow does not depend on it.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuper, selectedCollegeId]);
+
+  useEffect(() => { loadAssessmentsList(); }, [loadAssessmentsList]);
+
+  // Open an assessment's Question Bank (used by the selector and to
+  // restore the current assessment after a page refresh).
+  const openAssessment = useCallback(async (assessmentId) => {
+    if (!assessmentId) return;
+    try {
+      const res = await collegeAPI.getAssessment(assessmentId);
+      const a = res.data;
+      setCurrentAssessment(a);
+      try { sessionStorage.setItem('padimate_current_assessment_id', String(a.id)); } catch (e) { /* ignore */ }
+      setForms([]);
+      setCountInput('');
+      setPreviewRows([]);
+      setEditing(null);
+      setView('questions');
+      loadAssessmentQuestions(a.id);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not open this assessment.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadAssessmentQuestions]);
+
+  // Restore the last opened assessment after a full page refresh so its
+  // questions stay visible instead of resetting to the create form.
+  useEffect(() => {
+    let savedId = null;
+    try { savedId = sessionStorage.getItem('padimate_current_assessment_id'); } catch (e) { /* ignore */ }
+    if (savedId) openAssessment(savedId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -124,9 +168,12 @@ function CollegeAdminDashboard() {
         college_id: isSuper ? Number(selectedCollegeId) : undefined,
       });
       setCurrentAssessment(res.data);
+      try { sessionStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
+      setAssessmentsList((prev) => [{ ...res.data, question_count: 0 }, ...prev.filter((x) => x.id !== res.data.id)]);
       setAssessmentQuestions([]);
       setForms([]);
       setCountInput('');
+      setPreviewRows([]);
       setEditing(null);
       setView('questions');
       flash(`Assessment "${res.data.name}" created (ID #${res.data.id}). Now add its questions below.`);
@@ -200,6 +247,7 @@ function CollegeAdminDashboard() {
       setForms([]);
       setCountInput('');
       loadAssessmentQuestions(currentAssessment.id);
+      loadAssessmentsList();
     } finally {
       setSaving(false);
     }
@@ -306,6 +354,7 @@ function CollegeAdminDashboard() {
       setPreviewRows([]);
       setUploadFile(null);
       loadAssessmentQuestions(currentAssessment.id);
+      loadAssessmentsList();
     } finally {
       setImporting(false);
     }
@@ -361,13 +410,16 @@ function CollegeAdminDashboard() {
     try {
       const res = await collegeAPI.updateAssessment(currentAssessment.id, { status: 'published' });
       flash(`Assessment "${res.data.name}" is ready — students of this college can now see and attend it in their Assessment module.`);
-      setCurrentAssessment(null);
-      setAssessmentQuestions([]);
+      // Stay on the Question Bank page so the finished assessment and its
+      // questions remain visible (and survive a refresh via sessionStorage).
+      setCurrentAssessment(res.data);
+      try { sessionStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
       setForms([]);
       setCountInput('');
+      setPreviewRows([]);
       setEditing(null);
-      setAssessmentForm(emptyAssessmentForm());
-      setView('create');
+      loadAssessmentQuestions(res.data.id);
+      loadAssessmentsList();
     } catch (err) {
       fail(err?.response?.data?.error || 'Could not finish the assessment.');
     } finally {
@@ -529,13 +581,29 @@ function CollegeAdminDashboard() {
                   </div>
                   <span className="badge bg-secondary" style={{ fontSize: 12 }}>{currentAssessment.status === 'draft' ? 'Draft — finish to publish' : 'Published'}</span>
                   <span className="badge bg-primary" style={{ fontSize: 12 }}>{assessmentQuestions.length} question(s) added</span>
+                  <select className="form-select form-select-sm" style={{ width: 260, fontSize: 12.5 }} value={currentAssessment.id}
+                    onChange={(e) => { if (e.target.value) openAssessment(e.target.value); }}>
+                    <option value="">Switch assessment…</option>
+                    {assessmentsList.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name} (#{a.id})</option>
+                    ))}
+                  </select>
                 </div>
               </div>
             ) : (
               <div className="alert alert-info py-2" style={{ fontSize: 13 }}>
-                No assessment is selected. Create an assessment first — its Question Bank opens automatically after you click Start Assessment.
-                <button type="button" className="btn btn-sm btn-primary ms-3" style={{ borderRadius: 8, fontSize: 12 }}
-                  onClick={() => setView('create')}>Create Assessment</button>
+                <div className="d-flex align-items-center gap-2 flex-wrap">
+                  <span>No assessment is selected. Create a new assessment, or open an existing one:</span>
+                  <select className="form-select form-select-sm" style={{ width: 280, fontSize: 13 }} value=""
+                    onChange={(e) => { if (e.target.value) openAssessment(e.target.value); }}>
+                    <option value="">Select an assessment…</option>
+                    {assessmentsList.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name} (#{a.id}) — {a.question_count || 0} question(s)</option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn btn-sm btn-primary" style={{ borderRadius: 8, fontSize: 12 }}
+                    onClick={() => setView('create')}>Create Assessment</button>
+                </div>
               </div>
             )}
 
