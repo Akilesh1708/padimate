@@ -5,10 +5,14 @@ from models import db, bcrypt, Admin, Student
 import os
 from dotenv import load_dotenv
 from sqlalchemy import text
-load_dotenv(override=True)
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'), override=True)
 
 def create_app():
-    app = Flask(__name__, static_folder='../frontend/build', static_url_path='')
+    _base = os.path.dirname(os.path.abspath(__file__))
+    app = Flask(__name__,
+                instance_path=os.path.join(_base, 'instance'),
+                static_folder=os.path.join(_base, '..', 'frontend', 'build'),
+                static_url_path='')
     app.config.from_object(Config)
 
     CORS(app)

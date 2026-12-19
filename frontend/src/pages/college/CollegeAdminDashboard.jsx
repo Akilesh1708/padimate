@@ -101,7 +101,7 @@ function CollegeAdminDashboard() {
       const res = await collegeAPI.getAssessment(assessmentId);
       const a = res.data;
       setCurrentAssessment(a);
-      try { sessionStorage.setItem('padimate_current_assessment_id', String(a.id)); } catch (e) { /* ignore */ }
+      try { localStorage.setItem('padimate_current_assessment_id', String(a.id)); } catch (e) { /* ignore */ }
       setForms([]);
       setCountInput('');
       setPreviewRows([]);
@@ -109,6 +109,9 @@ function CollegeAdminDashboard() {
       setView('questions');
       loadAssessmentQuestions(a.id);
     } catch (err) {
+      // Stale saved ID (deleted/other college): forget it so the
+      // dashboard does not retry it on every load. Data stays in DB.
+      try { localStorage.removeItem('padimate_current_assessment_id'); } catch (e) { /* ignore */ }
       fail(err?.response?.data?.error || 'Could not open this assessment.');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -118,7 +121,7 @@ function CollegeAdminDashboard() {
   // questions stay visible instead of resetting to the create form.
   useEffect(() => {
     let savedId = null;
-    try { savedId = sessionStorage.getItem('padimate_current_assessment_id'); } catch (e) { /* ignore */ }
+    try { savedId = localStorage.getItem('padimate_current_assessment_id') || sessionStorage.getItem('padimate_current_assessment_id'); } catch (e) { /* ignore */ }
     if (savedId) openAssessment(savedId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -168,7 +171,7 @@ function CollegeAdminDashboard() {
         college_id: isSuper ? Number(selectedCollegeId) : undefined,
       });
       setCurrentAssessment(res.data);
-      try { sessionStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
+      try { localStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
       setAssessmentsList((prev) => [{ ...res.data, question_count: 0 }, ...prev.filter((x) => x.id !== res.data.id)]);
       setAssessmentQuestions([]);
       setForms([]);
@@ -415,7 +418,7 @@ function CollegeAdminDashboard() {
       // Stay on the Question Bank page so the finished assessment and its
       // questions remain visible (and survive a refresh via sessionStorage).
       setCurrentAssessment(res.data);
-      try { sessionStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
+      try { localStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
       setForms([]);
       setCountInput('');
       setPreviewRows([]);
@@ -579,6 +582,44 @@ function CollegeAdminDashboard() {
                     <i className="bi bi-play-circle me-2"></i>Start Assessment
                   </button>
                 </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {view === 'create' && (
+          <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
+            <div className="card-body p-4">
+              <div className="d-flex align-items-center gap-2 mb-3 flex-wrap">
+                <h5 className="fw-bold mb-0" style={{ fontSize: 15 }}>
+                  <i className="bi bi-collection me-2" style={{ color: '#4F46E5' }}></i>Saved Assessments
+                </h5>
+                <span className="badge bg-primary ms-auto">{assessmentsList.length}</span>
+                <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                  onClick={loadAssessmentsList}><i className="bi bi-arrow-clockwise me-1"></i>Refresh</button>
+              </div>
+              <p className="text-muted" style={{ fontSize: 12.5 }}>
+                Assessments saved in the database. Reopen any of them to view or add questions — reopening works even after restarting the application.
+              </p>
+              {assessmentsList.map((a) => (
+                <div key={a.id} className="d-flex align-items-center gap-3 py-3 flex-wrap" style={{ borderBottom: '1px solid #f3f4f6' }}>
+                  <div className="flex-grow-1" style={{ minWidth: 220 }}>
+                    <div className="fw-bold" style={{ fontSize: 14 }}>{a.name} <span className="text-muted fw-normal" style={{ fontSize: 12 }}>#{a.id}</span></div>
+                    <div className="text-muted" style={{ fontSize: 12.5 }}>
+                      {a.subject || '—'} · {a.question_count || 0} question(s) · {a.duration_minutes} min · Passing {a.passing_marks}
+                    </div>
+                  </div>
+                  <span className={`badge ${a.status === 'draft' ? 'bg-secondary' : 'bg-success'}`} style={{ fontSize: 11 }}>
+                    {a.status === 'draft' ? 'Draft' : 'Published'}
+                  </span>
+                  <button type="button" className="btn btn-sm btn-primary" style={{ borderRadius: 8, fontSize: 12 }}
+                    onClick={() => openAssessment(a.id)}>
+                    <i className="bi bi-question-circle me-1"></i>Open Question Bank
+                  </button>
+                </div>
+              ))}
+              {assessmentsList.length === 0 && (
+                <p className="text-muted mb-0" style={{ fontSize: 13 }}>No saved assessments yet — create your first one above.</p>
               )}
             </div>
           </div>
