@@ -919,6 +919,23 @@ def _can_manage_assessments(admin, role):
     return role in ('superadmin', 'college_admin') or bool(admin.can_create_assessments)
 
 
+def _effective_passing_marks(assessment):
+    """Passing threshold in marks.
+
+    Passing marks are normally compared directly. But when the configured
+    value exceeds the assessment's total marks (and is <= 100), it can
+    only be a percentage threshold (e.g. 19 on a 2-mark assessment means
+    19%), so convert it to marks of this assessment. This prevents a
+    full score (2/2) from being marked failed against an impossible
+    raw-marks threshold.
+    """
+    total = float(assessment.total_marks or 0)
+    passing = float(assessment.passing_marks or 0)
+    if total > 0 and passing > total and passing <= 100:
+        return total * passing / 100.0
+    return passing
+
+
 def _recompute_total(assessment):
     total = db.session.query(db.func.coalesce(db.func.sum(CollegeAssessmentQuestion.marks), 0)).filter_by(
         assessment_id=assessment.id).scalar()
@@ -1405,6 +1422,7 @@ def get_student_assessment(assessment_id):
         if assessment.result_visible:
             result['score'] = sub.score
             result['passed'] = bool(sub.passed)
+            result['passing_threshold'] = round(_effective_passing_marks(assessment), 2)
             result['answers'] = sub.answers
             result['code_answers'] = sub.code_answers
         return jsonify(result), 200
@@ -1499,7 +1517,7 @@ def submit_student_assessment(assessment_id):
             if all_pass:
                 score += float(item.marks or 0)
 
-    passed = score >= float(assessment.passing_marks or 0)
+    passed = score >= _effective_passing_marks(assessment)
     sub = CollegeAssessmentSubmission(
         assessment_id=assessment.id, student_id=student.id,
         answers={str(k): str(v) for k, v in answers.items()},
@@ -1513,6 +1531,7 @@ def submit_student_assessment(assessment_id):
         response.update({
             'score': score, 'total_marks': float(assessment.total_marks or 0),
             'passed': passed, 'passing_marks': assessment.passing_marks,
+            'passing_threshold': round(_effective_passing_marks(assessment), 2),
             'submitted_at': sub.submitted_at.isoformat() if sub.submitted_at else None,
             'code_answers': graded_code,
         })

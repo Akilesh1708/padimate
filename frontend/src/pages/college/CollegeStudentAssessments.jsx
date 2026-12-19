@@ -322,7 +322,7 @@ function CollegeStudentAssessments() {
                       </h5>
                       <div className="fw-bold" style={{ fontSize: 20 }}>{result.score} / {result.total_marks}</div>
                       <div className="text-muted" style={{ fontSize: 12.5 }}>
-                        Passing marks: {result.passing_marks} · Submitted {result.submitted_at ? fmtDateTime(result.submitted_at) : ''}
+                        Passing marks: {result.passing_threshold ?? result.passing_marks} · Submitted {result.submitted_at ? fmtDateTime(result.submitted_at) : ''}
                       </div>
                     </>
                   )}
