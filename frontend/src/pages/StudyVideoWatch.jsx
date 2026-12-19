@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { studentAPI } from '../services/api';
 import { getUser } from '../services/auth';
 import { LoadingSpinner } from '../pages/studyverse/StudyVersePage';
@@ -52,8 +52,20 @@ const formatViews = (n) => {
 
 function StudyVideoWatch() {
   const { videoId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
-  const [video, setVideo] = useState(null);
+
+  // Initial video: passed from the list (route state) when available, else
+  // recovered from Recently Watched storage (survives page refresh). This
+  // lets the embedded player render immediately and stably.
+  const initialVideo = () => {
+    const fromState = location.state && location.state.video;
+    if (fromState && fromState.videoId === videoId) return fromState;
+    const stored = loadList(getStorageKey('recent')).find((v) => v.videoId === videoId);
+    if (stored) return stored;
+    return { videoId, title: 'Video', channelName: '', thumbnail: '', description: '', duration: '', viewCount: 0 };
+  };
+  const [video, setVideo] = useState(initialVideo);
   const [related, setRelated] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -67,58 +79,71 @@ function StudyVideoWatch() {
     setRecentlyWatched(loadList(getStorageKey('recent')));
   }, []);
 
+  // Runs ONCE per videoId. Previously this depended on `recentlyWatched`
+  // while also updating it (with toggle add/remove semantics), causing an
+  // infinite reload loop: spinner <-> iframe remount <-> repeated searches.
   useEffect(() => {
-    if (!videoId) return;
+    if (!videoId) return undefined;
+    let cancelled = false;
     setLoading(true);
     setError('');
-    // Fetch video details from YouTube API
-    studentAPI.youtubeSearch({ query: videoId })
-      .then((res) => {
-        if (res.data.error) {
-          setError(res.data.error);
-          setVideo({ videoId, title: 'Video', channelName: 'Unknown', thumbnail: '', duration: '', viewCount: 0 });
-          return null;
-        }
-        const vids = res.data.videos || [];
-        const found = vids.find((v) => v.videoId === videoId);
-        if (found) {
-          setVideo(found);
-          // Save to recently watched
-          const recentItem = {
-            videoId: found.videoId,
-            title: found.title,
-            channelName: found.channelName,
-            thumbnail: found.thumbnail,
-            category: found.category || '',
-            watchedAt: new Date().toISOString(),
-          };
-          const nextRecent = addUnique(recentlyWatched, recentItem);
-          setRecentlyWatched(nextRecent);
-          saveList(getStorageKey('recent'), nextRecent);
-          // Fetch related videos using the video title
-          return found.title;
-        }
-        setVideo({ videoId, title: 'Video', channelName: 'Unknown', thumbnail: '', duration: '', viewCount: 0 });
-        return null;
-      })
-      .then((searchQuery) => {
-        if (searchQuery) {
-          return studentAPI.youtubeSearch({ query: searchQuery });
-        }
-        return null;
-      })
-      .then((res) => {
-        if (res && res.data && res.data.videos) {
-          const rel = res.data.videos.filter((v) => v.videoId !== videoId).slice(0, 12);
+
+    const current = initialVideo();
+    const hasRealTitle = current.title && current.title !== 'Video';
+    // Sync displayed metadata when navigating between videos (same
+    // component instance, new videoId + route state).
+    if (cancelled === false) setVideo(current);
+
+    // Record in Recently Watched: ensure-present (move to front), reading
+    // storage directly so this never re-triggers the effect.
+    if (hasRealTitle) {
+      const recentItem = { ...current, watchedAt: new Date().toISOString() };
+      const stored = loadList(getStorageKey('recent'));
+      const nextRecent = [recentItem, ...stored.filter((r) => r.videoId !== videoId)].slice(0, 100);
+      saveList(getStorageKey('recent'), nextRecent);
+      if (!cancelled) setRecentlyWatched(nextRecent);
+    }
+
+    const fetchRelated = (title) => {
+      if (!title || cancelled) return Promise.resolve();
+      return studentAPI.youtubeSearch({ query: title })
+        .then((res) => {
+          if (cancelled || !res.data || res.data.error) return;
+          const rel = (res.data.videos || []).filter((v) => v.videoId !== videoId).slice(0, 12);
           setRelated(rel);
-        }
-      })
-      .catch(() => {
-        setError('Failed to load video details. Please check your connection.');
-        setVideo({ videoId, title: 'Video', channelName: 'Unknown', thumbnail: '', duration: '', viewCount: 0 });
-      })
-      .finally(() => setLoading(false));
-  }, [videoId, recentlyWatched]);
+        })
+        .catch(() => {});
+    };
+
+    if (hasRealTitle) {
+      // Player + title already known: one related-videos search only.
+      fetchRelated(current.title).finally(() => { if (!cancelled) setLoading(false); });
+    } else {
+      // Direct visit/refresh without stored details: one lookup attempt.
+      studentAPI.youtubeSearch({ query: videoId })
+        .then(async (res) => {
+          if (cancelled) return;
+          if (res.data.error) {
+            setError(res.data.error);
+            return;
+          }
+          const found = (res.data.videos || []).find((v) => v.videoId === videoId);
+          if (found) {
+            setVideo(found);
+            const recentItem = { ...found, watchedAt: new Date().toISOString() };
+            const stored = loadList(getStorageKey('recent'));
+            const nextRecent = [recentItem, ...stored.filter((r) => r.videoId !== videoId)].slice(0, 100);
+            saveList(getStorageKey('recent'), nextRecent);
+            setRecentlyWatched(nextRecent);
+            await fetchRelated(found.title);
+          }
+        })
+        .catch(() => { if (!cancelled) setError('Failed to load video details. Please check your connection.'); })
+        .finally(() => { if (!cancelled) setLoading(false); });
+    }
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoId]);
 
   const isFav = favorites.some((f) => f.videoId === videoId);
   const isWatch = watchLater.some((w) => w.videoId === videoId);
@@ -138,16 +163,13 @@ function StudyVideoWatch() {
   };
 
   const openRelated = (v) => {
-    navigate(`/study-videos/watch/${v.videoId}`);
+    // Pass the clicked video so the player updates instantly (single
+    // embedded player, previous video stops) without a page reload.
+    navigate(`/study-videos/watch/${v.videoId}`, { state: { video: v } });
   };
 
-  if (loading) {
-    return (
-      <div className="min-vh-100 d-flex align-items-center justify-content-center" style={{ background: '#f0f2f5' }}>
-        <LoadingSpinner />
-      </div>
-    );
-  }
+  // NOTE: no full-page spinner gate here - the embedded player stays
+  // mounted while details/related videos load, preventing blink/reload.
 
   if (error && !video) {
     return (
@@ -176,13 +198,25 @@ function StudyVideoWatch() {
             <div className="card mb-4" style={{ borderRadius: 20, border: 'none', overflow: 'hidden' }}>
               <div className="ratio ratio-16x9" style={{ background: '#000' }}>
                 <iframe
-                  src={`https://www.youtube.com/embed/${videoId}?rel=0`}
+                  key={videoId}
+                  src={`https://www.youtube.com/embed/${videoId}?rel=0&modestbranding=1`}
                   title={video ? video.title : 'Video'}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
                   style={{ borderRadius: '20px 20px 0 0' }}
                 />
               </div>
+              {loading && (
+                <div className="d-flex align-items-center gap-2 px-4 py-2 text-muted" style={{ fontSize: 12.5 }}>
+                  <LoadingSpinner small /> Loading video details…
+                </div>
+              )}
+              {error && (
+                <div className="alert alert-warning m-3 mb-0 py-2" style={{ fontSize: 12.5 }}>
+                  {error} The player above may still work if the video allows embedding.
+                </div>
+              )}
               <div className="card-body p-4">
                 <div className="d-flex justify-content-between align-items-start mb-3">
                   <div>

@@ -201,13 +201,17 @@ function StudyVideos() {
       title: video.title,
       channelName: video.channelName,
       thumbnail: video.thumbnail,
+      description: video.description || '',
       category: activeCat,
       watchedAt: new Date().toISOString(),
     };
-    const next = addUnique(recentlyWatched, recentItem);
+    // Ensure-present (move to front), never toggle-remove on re-watch.
+    const next = [recentItem, ...recentlyWatched.filter((r) => r.videoId !== video.videoId)].slice(0, 100);
     setRecentlyWatched(next);
     saveList(getStorageKey('recent'), next);
-    navigate(`/study-videos/watch/${video.videoId}`);
+    // Pass the selected video to the embedded player so it renders
+    // immediately without a reload or a redundant search by video ID.
+    navigate(`/study-videos/watch/${video.videoId}`, { state: { video: recentItem } });
   };
 
   const toggleFavorite = (video) => {
