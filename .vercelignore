@@ -1,0 +1,10 @@
+frontend/node_modules
+frontend/build
+backups
+backend/instance
+backend/__pycache__
+backend/routes/__pycache__
+**/__pycache__
+*.log
+*.db
+frontend/.vercel
