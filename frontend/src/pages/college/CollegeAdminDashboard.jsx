@@ -648,9 +648,12 @@ function CollegeAdminDashboard() {
         {view === 'create' && (
           <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
             <div className="card-body p-4">
-              <h5 className="fw-bold mb-3" style={{ fontSize: 16 }}>
-                <i className="bi bi-clipboard-plus me-2" style={{ color: '#4F46E5' }}></i>{editingAssessmentId ? 'Edit Assessment' : 'Add Assessment'}
-              </h5>
+              <div className="d-flex align-items-center gap-2 mb-3 flex-wrap">
+                <h5 className="fw-bold mb-0" style={{ fontSize: 16 }}>
+                  <i className="bi bi-clipboard-plus me-2" style={{ color: '#4F46E5' }}></i>{editingAssessmentId ? 'Edit Assessment' : 'Add Assessment'}
+                </h5>
+                <span className="badge bg-primary ms-auto">{assessmentsList.length} assessments</span>
+              </div>
               <form onSubmit={startAssessment}>
                 <div className="row g-2 mb-2">
                   <div className="col-md-4">
@@ -730,24 +733,15 @@ function CollegeAdminDashboard() {
                   </button>
                 </div>
               )}
-            </div>
-          </div>
-        )}
-
-        {view === 'create' && (
-          <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
-            <div className="card-body p-4">
+              <hr className="my-4" />
               <div className="d-flex align-items-center gap-2 mb-3 flex-wrap">
                 <h5 className="fw-bold mb-0" style={{ fontSize: 15 }}>
                   <i className="bi bi-collection me-2" style={{ color: '#4F46E5' }}></i>Saved Assessments
                 </h5>
-                <span className="badge bg-primary ms-auto">{assessmentsList.length}</span>
+                <span className="badge bg-primary ms-auto">{assessmentsList.length} assessments</span>
                 <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
                   onClick={loadAssessmentsList}><i className="bi bi-arrow-clockwise me-1"></i>Refresh</button>
               </div>
-              <p className="text-muted" style={{ fontSize: 12.5 }}>
-                Assessments saved in the database. Reopen any of them to view or add questions — reopening works even after restarting the application.
-              </p>
               {assessmentsList.map((a) => (
                 <div key={a.id} className="py-3" style={{ borderBottom: '1px solid #f3f4f6' }}>
                   <div className="d-flex align-items-start gap-2 flex-wrap">
@@ -820,6 +814,18 @@ function CollegeAdminDashboard() {
                       <i className="bi bi-question-circle me-2" style={{ color: '#4F46E5' }}></i>
                       Question Bank — {currentAssessment.name}
                     </h5>
+                    <div className="mb-3" style={{ maxWidth: 460 }}>
+                      <label className="form-label fw-semibold" style={{ fontSize: 12.5 }}>Select Assessment</label>
+                      <select className="form-control" style={fld} value={currentAssessment.id}
+                        onChange={(e) => { if (e.target.value) openAssessment(e.target.value); }}>
+                        {assessmentsList.map((a) => (
+                          <option key={a.id} value={a.id}>{a.name} (#{a.id})</option>
+                        ))}
+                      </select>
+                      <div className="text-muted mt-1" style={{ fontSize: 12 }}>
+                        Questions are saved directly to the selected assessment.
+                      </div>
+                    </div>
                     <div className="d-flex gap-2 flex-wrap mb-3">
                       <button type="button" className={`btn btn-sm ${qbMode === 'manual' ? 'btn-primary' : 'btn-outline-secondary'}`}
                         style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
