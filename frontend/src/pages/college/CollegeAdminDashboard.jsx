@@ -43,6 +43,9 @@ function CollegeAdminDashboard() {
   const [editingAssessmentId, setEditingAssessmentId] = useState(null);
   const [currentAssessment, setCurrentAssessment] = useState(null);
   const [assessmentsList, setAssessmentsList] = useState([]);
+  // Question Bank may only be entered via Start Assessment (or a saved
+  // assessment's Add Questions button) in this session - never by tab/URL.
+  const [startedInSession, setStartedInSession] = useState(false);
 
   const [countInput, setCountInput] = useState('');
   const [forms, setForms] = useState([]);
@@ -97,19 +100,23 @@ function CollegeAdminDashboard() {
 
   // Open an assessment's Question Bank (used by the selector and to
   // restore the current assessment after a page refresh).
-  const openAssessment = useCallback(async (assessmentId) => {
+  const openAssessment = useCallback(async (assessmentId, shouldOpen = true) => {
     if (!assessmentId) return;
     try {
       const res = await collegeAPI.getAssessment(assessmentId);
       const a = res.data;
       setCurrentAssessment(a);
       try { localStorage.setItem('padimate_current_assessment_id', String(a.id)); } catch (e) { /* ignore */ }
-      setForms([]);
-      setCountInput('');
-      setPreviewRows([]);
-      setEditing(null);
-      setQbMode('manual');
-      setView('questions');
+      if (shouldOpen) {
+        setForms([]);
+        setCountInput('');
+        setPreviewRows([]);
+        setEditing(null);
+        setQbMode('manual');
+        setStartedInSession(true);
+        try { localStorage.setItem('padimate_qb_view', 'questions'); } catch (e) { /* ignore */ }
+        setView('questions');
+      }
       loadAssessmentQuestions(a.id);
     } catch (err) {
       // Stale saved ID (deleted/other college): forget it so the
@@ -120,12 +127,18 @@ function CollegeAdminDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadAssessmentQuestions]);
 
-  // Restore the last opened assessment after a full page refresh so its
-  // questions stay visible instead of resetting to the create form.
+  // Restore after refresh: reopen the Question Bank ONLY if the teacher
+  // was already in it when the page was refreshed (saved view flag).
+  // Otherwise stay on Assessment Details with the assessment restored
+  // silently - the teacher re-enters via Start Assessment / Add Questions.
   useEffect(() => {
     let savedId = null;
-    try { savedId = localStorage.getItem('padimate_current_assessment_id') || sessionStorage.getItem('padimate_current_assessment_id'); } catch (e) { /* ignore */ }
-    if (savedId) openAssessment(savedId);
+    let savedView = null;
+    try {
+      savedId = localStorage.getItem('padimate_current_assessment_id') || sessionStorage.getItem('padimate_current_assessment_id');
+      savedView = localStorage.getItem('padimate_qb_view');
+    } catch (e) { /* ignore */ }
+    if (savedId) openAssessment(savedId, savedView === 'questions');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -192,6 +205,7 @@ function CollegeAdminDashboard() {
         college_id: isSuper ? Number(selectedCollegeId) : undefined,
       });
       setCurrentAssessment(res.data);
+      setStartedInSession(false);
       try { localStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
       setAssessmentsList((prev) => [{ ...res.data, question_count: 0 }, ...prev.filter((x) => x.id !== res.data.id)]);
       setAssessmentQuestions([]);
@@ -584,19 +598,24 @@ function CollegeAdminDashboard() {
           <button type="button" disabled={view === 'create'}
             className={`btn btn-sm ${view === 'create' ? 'btn-primary' : 'btn-outline-secondary'}`}
             style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
-            onClick={() => setView('create')}>
+            onClick={() => {
+              try { localStorage.setItem('padimate_qb_view', 'create'); } catch (e) { /* ignore */ }
+              setView('create');
+            }}>
             <i className="bi bi-clipboard-plus me-1"></i>Assessment Details
           </button>
           <button type="button" disabled={view === 'questions'}
             className={`btn btn-sm ${view === 'questions' ? 'btn-primary' : 'btn-outline-secondary'}`}
             style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
             onClick={() => {
-              if (!currentAssessment) {
-                // Restricted: redirect to Assessment Details with the required message.
+              if (!currentAssessment || !startedInSession) {
+                // Restricted: Question Bank opens only via Start Assessment
+                // after a successful creation in this session.
                 setView('create');
                 fail('Please create an assessment first to access the Question Bank.');
               } else {
                 setQbMode('manual');
+                try { localStorage.setItem('padimate_qb_view', 'questions'); } catch (e) { /* ignore */ }
                 setView('questions');
               }
             }}>
@@ -684,7 +703,7 @@ function CollegeAdminDashboard() {
                   </div>
                   <button type="button" className="btn btn-primary px-4 py-2" disabled={creating}
                     style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}
-                    onClick={() => { setQbMode('manual'); setView('questions'); }}>
+                    onClick={() => openAssessment(currentAssessment.id)}>
                     <i className="bi bi-play-circle me-2"></i>Start Assessment
                   </button>
                 </div>
@@ -749,7 +768,7 @@ function CollegeAdminDashboard() {
 
         {view === 'questions' && (
           <>
-            {currentAssessment ? (
+            {currentAssessment && startedInSession ? (
               <div className="card mb-4" style={{ borderRadius: 16, border: '2px solid #4F46E5' }}>
                 <div className="card-body p-4 d-flex align-items-center gap-3 flex-wrap">
                   <div className="flex-grow-1" style={{ minWidth: 200 }}>
@@ -771,7 +790,7 @@ function CollegeAdminDashboard() {
               </div>
             )}
 
-            {currentAssessment && (
+            {currentAssessment && startedInSession && (
               <>
                 <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
                   <div className="card-body p-4">
@@ -779,18 +798,6 @@ function CollegeAdminDashboard() {
                       <i className="bi bi-question-circle me-2" style={{ color: '#4F46E5' }}></i>
                       Question Bank — {currentAssessment.name}
                     </h5>
-                    <div className="mb-3" style={{ maxWidth: 460 }}>
-                      <label className="form-label fw-semibold" style={{ fontSize: 12.5 }}>Select Assessment</label>
-                      <select className="form-control" style={fld} value={currentAssessment.id}
-                        onChange={(e) => { if (e.target.value) openAssessment(e.target.value); }}>
-                        {assessmentsList.map((a) => (
-                          <option key={a.id} value={a.id}>{a.name} (#{a.id})</option>
-                        ))}
-                      </select>
-                      <div className="text-muted mt-1" style={{ fontSize: 12 }}>
-                        Questions you add or import are saved directly to the selected assessment.
-                      </div>
-                    </div>
                     <div className="d-flex gap-2 flex-wrap mb-3">
                       <button type="button" className={`btn btn-sm ${qbMode === 'manual' ? 'btn-primary' : 'btn-outline-secondary'}`}
                         style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
