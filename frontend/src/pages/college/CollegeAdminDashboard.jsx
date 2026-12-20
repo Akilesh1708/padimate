@@ -15,6 +15,7 @@ const fld = { fontSize: 13, borderRadius: 10 };
 const blankForm = (subject = '') => ({
   subject, qtype: 'mcq', question_text: '',
   option_a: '', option_b: '', option_c: '', option_d: '', correct_option: 'A',
+  difficulty: 'Easy', marks: 1,
 });
 const emptyAssessmentForm = () => ({
   name: '', subject: '', department: '', year: '', section: '',
@@ -302,6 +303,7 @@ function CollegeAdminDashboard() {
       if (!String(x[field] || '').trim()) return `${label}: ${name} is required.`;
     }
     if (!['A', 'B', 'C', 'D'].includes(x.correct_option)) return `${label}: Correct Answer must be A, B, C or D.`;
+    if (x.marks !== undefined && x.marks !== '' && (!(Number(x.marks) > 0))) return `${label}: Marks must be a positive number.`;
     return null;
   };
 
@@ -328,6 +330,8 @@ function CollegeAdminDashboard() {
             option_c: f.option_c.trim(),
             option_d: f.option_d.trim(),
             correct_option: f.correct_option,
+            difficulty: f.difficulty || 'Easy',
+            marks: Number(f.marks) > 0 ? Number(f.marks) : 1,
             assessment_id: currentAssessment.id,
           });
           saved++;
@@ -421,6 +425,8 @@ function CollegeAdminDashboard() {
       option_c: String(r.option_c || '').trim(),
       option_d: String(r.option_d || '').trim(),
       correct_option: String(r.correct_option || '').toUpperCase(),
+      difficulty: r.difficulty || 'Easy',
+      marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
     }));
     for (let i = 0; i < rows.length; i++) {
       const problem = validateFields(rows[i], `Row ${previewRows[i].row}`);
@@ -460,6 +466,7 @@ function CollegeAdminDashboard() {
       id: q.id, subject: q.subject || '', qtype: q.qtype || 'mcq',
       question_text: q.question_text, option_a: q.option_a, option_b: q.option_b,
       option_c: q.option_c, option_d: q.option_d, correct_option: q.correct_option,
+      difficulty: q.difficulty || 'Easy', marks: q.marks ?? 1,
     });
     setError('');
   };
@@ -561,6 +568,18 @@ function CollegeAdminDashboard() {
             onChange={(e) => setObj({ ...obj, correct_option: e.target.value })}>
             {['A', 'B', 'C', 'D'].map((o) => <option key={o} value={o}>Option {o}</option>)}
           </select>
+        </div>
+        <div className="col-md-3">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Difficulty Level</label>
+          <select className="form-control" style={fld} value={obj.difficulty || 'Easy'} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, difficulty: e.target.value })}>
+            {['Easy', 'Medium', 'Hard'].map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+        </div>
+        <div className="col-md-3">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Marks</label>
+          <input type="number" min="0.5" step="any" className="form-control" style={fld} value={obj.marks ?? 1} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, marks: e.target.value })} placeholder="1" />
         </div>
       </div>
     </>
@@ -844,7 +863,7 @@ function CollegeAdminDashboard() {
                           value={countInput} disabled={saving}
                           onChange={(e) => setCountInput(e.target.value)} />
                       </div>
-                      <button type="button" className="btn btn-primary btn-sm" style={{ borderRadius: 10, fontSize: 13 }}
+                      <button type="button" className="btn btn-sm px-4" style={{ borderRadius: 10, fontSize: 13.5, fontWeight: 600, color: '#fff', border: 'none', background: 'linear-gradient(135deg, #4F46E5, #7C3AED)' }}
                         disabled={saving} onClick={generateForms}>
                         <i className="bi bi-ui-plus-square me-1"></i>Generate Questions
                       </button>
@@ -942,8 +961,13 @@ function CollegeAdminDashboard() {
                 {qbMode === 'manual' && forms.map((f, idx) => (
                   <div key={idx} className="card mb-3" style={{ borderRadius: 16, border: 'none' }}>
                     <div className="card-body p-4">
-                      <div className="fw-bold mb-3" style={{ fontSize: 14 }}>
-                        <span className="badge bg-primary me-2">Question {idx + 1}</span>
+                      <div className="d-flex align-items-center mb-3">
+                        <span className="badge bg-primary fw-bold" style={{ fontSize: 12.5 }}>Question {idx + 1}</span>
+                        <button type="button" className="btn btn-sm btn-outline-danger ms-auto" style={{ borderRadius: 8, fontSize: 12 }}
+                          disabled={saving} title="Delete this question form"
+                          onClick={() => setForms((prev) => prev.filter((_, i) => i !== idx))}>
+                          <i className="bi bi-trash me-1"></i>Delete
+                        </button>
                       </div>
                       {questionFields(f, (next) => setForms((prev) => prev.map((x, i) => (i === idx ? next : x))), saving)}
                     </div>
@@ -986,6 +1010,7 @@ function CollegeAdminDashboard() {
                         <div className="d-flex gap-2 align-items-start flex-wrap">
                           <span className="badge bg-primary" style={{ fontSize: 11 }}>Q{i + 1}</span>
                           <span className="badge" style={{ background: '#e0e7ff', color: '#4F46E5', fontSize: 11 }}>{q.qtype}</span>
+                          {q.difficulty && <span className="badge bg-light text-dark" style={{ fontSize: 11 }}>{q.difficulty}</span>}
                           <span className="badge bg-light text-dark" style={{ fontSize: 11 }}>{q.subject || '—'}</span>
                           <span className="ms-auto d-flex gap-1">
                             <button type="button" className="btn btn-sm btn-outline-primary" style={{ borderRadius: 8, fontSize: 12 }}
