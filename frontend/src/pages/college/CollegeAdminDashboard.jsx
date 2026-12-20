@@ -207,18 +207,20 @@ function CollegeAdminDashboard() {
         college_id: isSuper ? Number(selectedCollegeId) : undefined,
       });
       setCurrentAssessment(res.data);
-      setStartedInSession(false);
+      // Start Assessment flow: creation succeeded with the actual DB ID,
+      // so navigate directly to its Question Bank with that ID selected.
+      setStartedInSession(true);
+      setQbMode('manual');
       try { localStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
+      try { localStorage.setItem('padimate_qb_view', 'questions'); } catch (e) { /* ignore */ }
       setAssessmentsList((prev) => [{ ...res.data, question_count: 0 }, ...prev.filter((x) => x.id !== res.data.id)]);
       setAssessmentQuestions([]);
       setForms([]);
       setCountInput('');
       setPreviewRows([]);
       setEditing(null);
-      // Stay on Assessment Details: the teacher now clicks the
-      // Start Assessment button (shown below) to open the Question Bank
-      // for this saved Assessment ID.
-      flash(`Assessment "${res.data.name}" created successfully (ID #${res.data.id}). Click Start Assessment to add its questions.`);
+      setView('questions');
+      flash(`Assessment "${res.data.name}" created successfully (ID #${res.data.id}). Add its questions below, then click Submit Assessment.`);
     } catch (err) {
       fail(err?.response?.data?.error || 'Could not create the assessment.');
     } finally {
@@ -504,13 +506,13 @@ function CollegeAdminDashboard() {
   const finishAssessment = async () => {
     if (!currentAssessment || finishing) return;
     if (assessmentQuestions.length === 0) {
-      return fail('Add at least one question before finishing the assessment.');
+      return fail('Add at least one question before submitting the assessment.');
     }
-    if (!window.confirm(`Finish "${currentAssessment.name}" with ${assessmentQuestions.length} question(s)? It will become available to students in this college.`)) return;
+    if (!window.confirm(`Submit "${currentAssessment.name}" with ${assessmentQuestions.length} question(s)? It will be published and become available to eligible students in this college.`)) return;
     setFinishing(true);
     try {
       const res = await collegeAPI.updateAssessment(currentAssessment.id, { status: 'published' });
-      flash(`Assessment "${res.data.name}" is ready — students of this college can now see and attend it in their Assessment module.`);
+      flash(`Assessment "${res.data.name}" submitted successfully — students of this college can now see and attend it in their Assessment module.`);
       // Stay on the Question Bank page so the finished assessment and its
       // questions remain visible (and survive a refresh via sessionStorage).
       setCurrentAssessment(res.data);
@@ -698,10 +700,10 @@ function CollegeAdminDashboard() {
                   <button type="submit" className="btn btn-primary px-4 py-2" disabled={creating}
                     style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
                     {creating
-                      ? <span><span className="spinner-border spinner-border-sm me-2"></span>Saving…</span>
+                      ? <span><span className="spinner-border spinner-border-sm me-2"></span>Creating…</span>
                       : editingAssessmentId
                         ? <span><i className="bi bi-check-lg me-2"></i>Save Assessment</span>
-                        : <span><i className="bi bi-plus-lg me-2"></i>Add Assessment</span>}
+                        : <span><i className="bi bi-play-circle me-2"></i>Start Assessment</span>}
                   </button>
                   {editingAssessmentId && (
                     <button type="button" className="btn btn-outline-secondary px-3 py-2" disabled={creating}
@@ -713,7 +715,7 @@ function CollegeAdminDashboard() {
                 </div>
               </form>
               <p className="text-muted mt-3 mb-0" style={{ fontSize: 12.5 }}>
-                After creating an assessment, click <strong>Start Assessment</strong> (or <strong>Add Questions</strong> on the assessment below) to open its Question Bank and add its questions — students will then see this assessment under their <strong>Assessment</strong> menu.
+                Clicking <strong>Start Assessment</strong> validates and saves the assessment, then opens its Question Bank where you add questions — students will then see this assessment under their <strong>Assessment</strong> menu.
               </p>
               {currentAssessment && (
                 <div className="alert alert-success mt-3 mb-0 py-3 d-flex align-items-center gap-3 flex-wrap" style={{ fontSize: 13.5, borderRadius: 12 }}>
@@ -1036,7 +1038,7 @@ function CollegeAdminDashboard() {
                   style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
                   {finishing
                     ? <span><span className="spinner-border spinner-border-sm me-2"></span>Finishing…</span>
-                    : <span><i className="bi bi-flag-fill me-2"></i>Finish Assessment</span>}
+                    : <span><i className="bi bi-send-check me-2"></i>Submit Assessment</span>}
                 </button>
               </>
             )}
