@@ -129,10 +129,11 @@ function CollegeAdminDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadAssessmentQuestions]);
 
-  // Restore after refresh: reopen the Question Bank ONLY if the teacher
-  // was already in it when the page was refreshed (saved view flag).
-  // Otherwise stay on Assessment Details with the assessment restored
-  // silently - the teacher re-enters via Start Assessment / Add Questions.
+  // Restore after refresh ONLY when genuinely in progress: the saved
+  // assessment must still be a draft AND the teacher was in its Question
+  // Bank when the page refreshed. Published/finished assessments never
+  // auto-reopen - every new assessment starts from a blank Assessment
+  // Details form (old ones remain reachable via Saved Assessments).
   useEffect(() => {
     let savedId = null;
     let savedView = null;
@@ -140,7 +141,30 @@ function CollegeAdminDashboard() {
       savedId = localStorage.getItem('padimate_current_assessment_id') || sessionStorage.getItem('padimate_current_assessment_id');
       savedView = localStorage.getItem('padimate_qb_view');
     } catch (e) { /* ignore */ }
-    if (savedId) openAssessment(savedId, savedView === 'questions', true);
+    if (!savedId) return;
+    (async () => {
+      try {
+        const res = await collegeAPI.getAssessment(savedId);
+        const a = res.data;
+        if (a.status === 'draft' && savedView === 'questions') {
+          setCurrentAssessment(a);
+          setStartedInSession(true);
+          setQbMode('manual');
+          setView('questions');
+          loadAssessmentQuestions(a.id);
+        } else {
+          try {
+            localStorage.removeItem('padimate_current_assessment_id');
+            localStorage.removeItem('padimate_qb_view');
+          } catch (e) { /* ignore */ }
+        }
+      } catch (e) {
+        try {
+          localStorage.removeItem('padimate_current_assessment_id');
+          localStorage.removeItem('padimate_qb_view');
+        } catch (err) { /* ignore */ }
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -513,15 +537,25 @@ function CollegeAdminDashboard() {
     try {
       const res = await collegeAPI.updateAssessment(currentAssessment.id, { status: 'published' });
       flash(`Assessment "${res.data.name}" submitted successfully — students of this college can now see and attend it in their Assessment module.`);
-      // Stay on the Question Bank page so the finished assessment and its
-      // questions remain visible (and survive a refresh via sessionStorage).
-      setCurrentAssessment(res.data);
-      try { localStorage.setItem('padimate_current_assessment_id', String(res.data.id)); } catch (e) { /* ignore */ }
+      // Finished: forget this assessment context entirely. The next
+      // assessment must start from a blank Assessment Details form and
+      // will receive its own new database ID. (The finished assessment
+      // and its questions stay saved and reopenable from Saved list.)
+      setCurrentAssessment(null);
+      setStartedInSession(false);
+      setAssessmentQuestions([]);
       setForms([]);
       setCountInput('');
       setPreviewRows([]);
       setEditing(null);
-      loadAssessmentQuestions(res.data.id);
+      setEditingAssessmentId(null);
+      setAssessmentForm(emptyAssessmentForm());
+      try {
+        localStorage.removeItem('padimate_current_assessment_id');
+        localStorage.setItem('padimate_qb_view', 'create');
+      } catch (e) { /* ignore */ }
+      setView('create');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       loadAssessmentsList();
     } catch (err) {
       fail(err?.response?.data?.error || 'Could not finish the assessment.');

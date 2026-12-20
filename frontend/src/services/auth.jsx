@@ -13,6 +13,12 @@ export const logout = () => {
   localStorage.removeItem('user');
   sessionStorage.removeItem('token');
   sessionStorage.removeItem('user');
+  // Do not leak a previous account's in-progress assessment context
+  // into the next login on this browser.
+  localStorage.removeItem('padimate_current_assessment_id');
+  localStorage.removeItem('padimate_qb_view');
+  sessionStorage.removeItem('padimate_current_assessment_id');
+  sessionStorage.removeItem('padimate_qb_view');
   window.location.href = '/login';
 };
 // remember=true: persistent localStorage (long-lived token from backend).
