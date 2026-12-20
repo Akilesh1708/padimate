@@ -14,7 +14,9 @@ _DEFAULT_DB = 'sqlite:///' + os.path.join(_BACKEND_DIR, 'instance', 'cognitive_a
 
 _DB_URL = os.getenv('DATABASE_URL', _DEFAULT_DB)
 if _DB_URL.startswith('postgres://'):
-    _DB_URL = 'postgresql://' + _DB_URL[len('postgres://'):]
+    _DB_URL = 'postgresql+psycopg2://' + _DB_URL[len('postgres://'):]
+elif _DB_URL.startswith('postgresql://'):
+    _DB_URL = 'postgresql+psycopg2://' + _DB_URL[len('postgresql://'):]
 
 
 class Config:
