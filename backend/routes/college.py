@@ -1332,6 +1332,25 @@ def _require_student():
     return actor, None
 
 
+def _normalize_option_letter(value, q):
+    """Normalize an answer value to its option letter A-D.
+
+    Accepts a letter ('b', ' B ') or the full option text ('30', 'Queue')
+    by matching against the question's options. Returns '' only when the
+    value matches nothing (never guesses between different options).
+    """
+    raw = str(value or '').strip()
+    if not raw:
+        return ''
+    if len(raw) == 1 and raw.upper() in ('A', 'B', 'C', 'D'):
+        return raw.upper()
+    options = [q.option_a, q.option_b, q.option_c, q.option_d]
+    for i, opt in enumerate(options):
+        if str(opt or '').strip().lower() == raw.lower():
+            return 'ABCD'[i]
+    return ''
+
+
 def _build_answer_review(assessment, sub):
     """Post-submission review: questions (with correct answers revealed
     only after submission) plus correct/wrong/unanswered counts derived
@@ -1346,8 +1365,10 @@ def _build_answer_review(assessment, sub):
             if not q:
                 continue
             data = q.to_dict(include_answer=True)
-            selected = str(answers.get(str(item.question_id)) or answers.get(item.question_id) or '').strip().upper()
-            correct_option = (q.correct_option or '').upper()
+            selected = _normalize_option_letter(
+                answers.get(str(item.question_id)) or answers.get(item.question_id) or '', q)
+            correct_option = _normalize_option_letter(q.correct_option, q)
+            data['correct_option'] = correct_option
             if not selected:
                 status = 'unanswered'
                 unanswered += 1

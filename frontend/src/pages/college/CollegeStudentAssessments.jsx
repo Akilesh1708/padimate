@@ -348,8 +348,17 @@ function CollegeStudentAssessments() {
 
               {(taking.questions || []).map((q, idx) => {
                 const selected = q.selected_option || answers[String(q.id)] || '';
+                // Normalize correct answer to a letter even if stored as
+                // option text, so the review never shows an empty value.
+                const resolveCorrect = () => {
+                  const raw = String(q.correct_option || '').trim();
+                  if (/^[A-D]$/i.test(raw)) return raw.toUpperCase();
+                  const idx2 = ['A', 'B', 'C', 'D'].findIndex((L) => String(q[`option_${L.toLowerCase()}`] || '').trim().toLowerCase() === raw.toLowerCase());
+                  return idx2 >= 0 ? 'ABCD'[idx2] : raw;
+                };
+                const correctLetter = resolveCorrect();
                 const status = q.status || (q.kind === 'mcq'
-                  ? (!selected ? 'unanswered' : (selected === (q.correct_option || '') ? 'correct' : 'wrong'))
+                  ? (!selected ? 'unanswered' : (selected === correctLetter ? 'correct' : 'wrong'))
                   : (result.code_answers?.[String(q.id)]?.passed ? 'correct' : 'wrong'));
                 const statusMeta = status === 'correct'
                   ? { label: 'CORRECT', bg: '#059669' }
@@ -380,7 +389,7 @@ function CollegeStudentAssessments() {
                         </div>
                         <div>
                           <span className="text-muted">Correct Answer: </span>
-                          <span className="fw-semibold" style={{ color: '#047857' }}>{q.correct_option}. {optText(q.correct_option)}</span>
+                          <span className="fw-semibold" style={{ color: '#047857' }}>{correctLetter ? `${correctLetter}. ${optText(correctLetter)}` : (optText(q.correct_option) || q.correct_option || '—')}</span>
                         </div>
                         <div className="mt-2">
                           <span className="badge" style={{ background: statusMeta.bg, fontSize: 11.5, padding: '5px 12px' }}>
