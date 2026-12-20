@@ -15,3 +15,4 @@ backend/instance/
 *.log
 .venv/
 venv/
+backups/
