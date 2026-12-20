@@ -12,9 +12,14 @@ _BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 _DEFAULT_DB = 'sqlite:///' + os.path.join(_BACKEND_DIR, 'instance', 'cognitive_analyzer.db').replace(os.sep, '/')
 
 
+_DB_URL = os.getenv('DATABASE_URL', _DEFAULT_DB)
+if _DB_URL.startswith('postgres://'):
+    _DB_URL = 'postgresql://' + _DB_URL[len('postgres://'):]
+
+
 class Config:
     SECRET_KEY = os.getenv('SECRET_KEY', 'cognitive-learning-analyzer-secret-key-2024')
-    SQLALCHEMY_DATABASE_URI = os.getenv('DATABASE_URL', _DEFAULT_DB)
+    SQLALCHEMY_DATABASE_URI = _DB_URL
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     JWT_SECRET_KEY = os.getenv('JWT_SECRET_KEY', 'jwt-secret-key-2024')
     JWT_ACCESS_TOKEN_EXPIRES = int(os.getenv('JWT_ACCESS_TOKEN_EXPIRES', '86400'))
