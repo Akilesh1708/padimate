@@ -706,7 +706,7 @@ function CollegeAdminDashboard() {
                       ? <span><span className="spinner-border spinner-border-sm me-2"></span>Creating…</span>
                       : editingAssessmentId
                         ? <span><i className="bi bi-check-lg me-2"></i>Save Assessment</span>
-                        : <span><i className="bi bi-play-circle me-2"></i>Start Assessment</span>}
+                        : <span><i className="bi bi-play-circle me-2"></i>Submit Details</span>}
                   </button>
                   {editingAssessmentId && (
                     <button type="button" className="btn btn-outline-secondary px-3 py-2" disabled={creating}
