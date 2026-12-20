@@ -1332,6 +1332,65 @@ def _require_student():
     return actor, None
 
 
+def _build_answer_review(assessment, sub):
+    """Post-submission review: questions (with correct answers revealed
+    only after submission) plus correct/wrong/unanswered counts derived
+    from the stored submission answers vs the stored correct answers."""
+    answers = sub.answers or {}
+    code_answers = sub.code_answers or {}
+    questions = []
+    correct = wrong = unanswered = 0
+    for item in _assessment_items(assessment):
+        if item.kind == 'mcq':
+            q = CollegeQuestion.query.get(item.question_id)
+            if not q:
+                continue
+            data = q.to_dict(include_answer=True)
+            selected = str(answers.get(str(item.question_id)) or answers.get(item.question_id) or '').strip().upper()
+            correct_option = (q.correct_option or '').upper()
+            if not selected:
+                status = 'unanswered'
+                unanswered += 1
+            elif selected == correct_option:
+                status = 'correct'
+                correct += 1
+            else:
+                status = 'wrong'
+                wrong += 1
+            data.update({'kind': 'mcq', 'marks': item.marks, 'item_id': item.id,
+                         'selected_option': selected or None, 'status': status})
+            questions.append(data)
+        elif item.kind == 'programming':
+            q = CollegeProgrammingQuestion.query.get(item.question_id)
+            if not q:
+                continue
+            data = q.to_dict(include_tests=False)
+            entry = code_answers.get(str(item.question_id)) or {}
+            code = (entry.get('code') or '').strip() if isinstance(entry, dict) else ''
+            if not code:
+                status = 'unanswered'
+                unanswered += 1
+            elif entry.get('passed'):
+                status = 'correct'
+                correct += 1
+            else:
+                status = 'wrong'
+                wrong += 1
+            data.update({'kind': 'programming', 'marks': item.marks, 'item_id': item.id,
+                         'selected_option': None, 'status': status})
+            questions.append(data)
+    summary = {
+        'total_questions': len(questions),
+        'correct_answers': correct,
+        'wrong_answers': wrong,
+        'unanswered_questions': unanswered,
+        'total_marks': float(assessment.total_marks or 0),
+        'obtained_marks': float(sub.score or 0),
+        'passed': bool(sub.passed),
+    }
+    return questions, summary
+
+
 def _status_for(student, assessment):
     sub = CollegeAssessmentSubmission.query.filter_by(
         assessment_id=assessment.id, student_id=student.id).first()
@@ -1425,6 +1484,9 @@ def get_student_assessment(assessment_id):
             result['passing_threshold'] = round(_effective_passing_marks(assessment), 2)
             result['answers'] = sub.answers
             result['code_answers'] = sub.code_answers
+            review_questions, summary = _build_answer_review(assessment, sub)
+            result['questions'] = review_questions
+            result['review'] = summary
         return jsonify(result), 200
     if status != 'available':
         return jsonify({**result, 'questions': []}), 200
@@ -1528,11 +1590,14 @@ def submit_student_assessment(assessment_id):
 
     response = {'submitted': True, 'result_visible': bool(assessment.result_visible)}
     if assessment.result_visible:
+        review_questions, summary = _build_answer_review(assessment, sub)
         response.update({
             'score': score, 'total_marks': float(assessment.total_marks or 0),
             'passed': passed, 'passing_marks': assessment.passing_marks,
             'passing_threshold': round(_effective_passing_marks(assessment), 2),
             'submitted_at': sub.submitted_at.isoformat() if sub.submitted_at else None,
             'code_answers': graded_code,
+            'questions': review_questions,
+            'review': summary,
         })
     return jsonify(response), 201

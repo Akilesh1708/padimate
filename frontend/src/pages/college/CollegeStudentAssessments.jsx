@@ -99,6 +99,14 @@ function CollegeStudentAssessments() {
       if (detail.submitted) {
         setResult(detail);
         setTaking(detail);
+        // Restore submitted answers from the database so the review
+        // shows the student's actual selections after refresh/re-login.
+        setAnswers(detail.answers || {});
+        const restoredCodes = {};
+        Object.entries(detail.code_answers || {}).forEach(([qid, v]) => {
+          restoredCodes[qid] = { language: v.language || 'python', code: v.code || '' };
+        });
+        setCodes(restoredCodes);
         return;
       }
       if (detail.status !== 'available') {
@@ -324,13 +332,33 @@ function CollegeStudentAssessments() {
                       <div className="text-muted" style={{ fontSize: 12.5 }}>
                         Passing marks: {result.passing_threshold ?? result.passing_marks} · Submitted {result.submitted_at ? fmtDateTime(result.submitted_at) : ''}
                       </div>
+                      {result.review && (
+                        <div className="d-flex justify-content-center gap-2 flex-wrap mt-3" style={{ fontSize: 12.5 }}>
+                          <span className="badge" style={{ background: '#e0e7ff', color: '#3730a3', padding: '7px 12px' }}>Total Questions: {result.review.total_questions}</span>
+                          <span className="badge" style={{ background: '#d1fae5', color: '#065f46', padding: '7px 12px' }}>Correct: {result.review.correct_answers}</span>
+                          <span className="badge" style={{ background: '#fee2e2', color: '#991b1b', padding: '7px 12px' }}>Wrong: {result.review.wrong_answers}</span>
+                          <span className="badge" style={{ background: '#fef3c7', color: '#92400e', padding: '7px 12px' }}>Unanswered: {result.review.unanswered_questions}</span>
+                          <span className="badge bg-light text-dark border" style={{ padding: '7px 12px' }}>Obtained: {result.review.obtained_marks} / {result.review.total_marks}</span>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
               </div>
 
-              {(taking.questions || []).map((q, idx) => (
-                <div key={`${q.kind}-${q.id}`} className="card mb-3" style={{ borderRadius: 16, border: 'none' }}>
+              {(taking.questions || []).map((q, idx) => {
+                const selected = q.selected_option || answers[String(q.id)] || '';
+                const status = q.status || (q.kind === 'mcq'
+                  ? (!selected ? 'unanswered' : (selected === (q.correct_option || '') ? 'correct' : 'wrong'))
+                  : (result.code_answers?.[String(q.id)]?.passed ? 'correct' : 'wrong'));
+                const statusMeta = status === 'correct'
+                  ? { label: 'CORRECT', bg: '#059669' }
+                  : status === 'unanswered'
+                    ? { label: 'UNANSWERED', bg: '#D97706' }
+                    : { label: 'WRONG', bg: '#DC2626' };
+                const optText = (letter) => (letter ? q[`option_${letter.toLowerCase()}`] || '' : '');
+                return (
+                <div key={`${q.kind}-${q.id}`} className="card mb-3" style={{ borderRadius: 16, border: q.kind === 'mcq' ? `2px solid ${statusMeta.bg}` : 'none' }}>
                   <div className="card-body p-4">
                     <div className="d-flex gap-2 mb-2 flex-wrap">
                       <span className="badge bg-primary" style={{ fontSize: 11 }}>Q{idx + 1}</span>
@@ -342,6 +370,26 @@ function CollegeStudentAssessments() {
                       ? <p className="fw-semibold" style={{ fontSize: 14.5 }}>{q.question_text}</p>
                       : null}
                     {renderQuestionBody(q, true)}
+                    {q.kind === 'mcq' && (
+                      <div className="mt-3 pt-3" style={{ borderTop: '1px solid #f3f4f6', fontSize: 13.5 }}>
+                        <div>
+                          <span className="text-muted">Student Selected Answer: </span>
+                          <span className="fw-semibold" style={{ color: status === 'correct' ? '#047857' : status === 'wrong' ? '#b91c1c' : '#92400e' }}>
+                            {selected ? `${selected}. ${optText(selected)}` : 'Not Answered'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-muted">Correct Answer: </span>
+                          <span className="fw-semibold" style={{ color: '#047857' }}>{q.correct_option}. {optText(q.correct_option)}</span>
+                        </div>
+                        <div className="mt-2">
+                          <span className="badge" style={{ background: statusMeta.bg, fontSize: 11.5, padding: '5px 12px' }}>
+                            <i className={`bi ${status === 'correct' ? 'bi-check-circle-fill' : status === 'unanswered' ? 'bi-dash-circle-fill' : 'bi-x-circle-fill'} me-1`}></i>
+                            Status: {statusMeta.label}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                     {q.kind === 'programming' && result.code_answers?.[String(q.id)] && (
                       <div className="mt-2">
                         {(result.code_answers[String(q.id)].results || []).map((r, i) => (
@@ -354,7 +402,8 @@ function CollegeStudentAssessments() {
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         ) : (
