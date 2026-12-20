@@ -100,7 +100,7 @@ function CollegeAdminDashboard() {
 
   // Open an assessment's Question Bank (used by the selector and to
   // restore the current assessment after a page refresh).
-  const openAssessment = useCallback(async (assessmentId, shouldOpen = true) => {
+  const openAssessment = useCallback(async (assessmentId, shouldOpen = true, silent = false) => {
     if (!assessmentId) return;
     try {
       const res = await collegeAPI.getAssessment(assessmentId);
@@ -121,8 +121,9 @@ function CollegeAdminDashboard() {
     } catch (err) {
       // Stale saved ID (deleted/other college): forget it so the
       // dashboard does not retry it on every load. Data stays in DB.
-      try { localStorage.removeItem('padimate_current_assessment_id'); } catch (e) { /* ignore */ }
-      fail(err?.response?.data?.error || 'Could not open this assessment.');
+      // Silent on background restore so no error banner appears.
+      try { localStorage.removeItem('padimate_current_assessment_id'); localStorage.removeItem('padimate_qb_view'); } catch (e) { /* ignore */ }
+      if (!silent) fail(err?.response?.data?.error || 'Could not open this assessment.');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadAssessmentQuestions]);
@@ -138,7 +139,7 @@ function CollegeAdminDashboard() {
       savedId = localStorage.getItem('padimate_current_assessment_id') || sessionStorage.getItem('padimate_current_assessment_id');
       savedView = localStorage.getItem('padimate_qb_view');
     } catch (e) { /* ignore */ }
-    if (savedId) openAssessment(savedId, savedView === 'questions');
+    if (savedId) openAssessment(savedId, savedView === 'questions', true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
