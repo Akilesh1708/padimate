@@ -1148,11 +1148,22 @@ def delete_assessment(assessment_id):
     assessment, scope_err = _own_assessment(admin, role, assessment_id)
     if scope_err:
         return scope_err
-    CollegeAssessmentSubmission.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
-    CollegeAssessmentAttempt.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
-    CollegeAssessmentQuestion.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
-    db.session.delete(assessment)
-    db.session.commit()
+    try:
+        CollegeAssessmentSubmission.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
+        CollegeAssessmentAttempt.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
+        CollegeAssessmentQuestion.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
+        # Questions added for this assessment keep their bank records but
+        # must be unlinked first - college_questions.assessment_id is a
+        # foreign key, and on Postgres (production) deleting the parent
+        # row while children still reference it raises an FK violation
+        # (SQLite locally does not enforce FKs, which masked this bug).
+        CollegeQuestion.query.filter_by(assessment_id=assessment.id).update(
+            {CollegeQuestion.assessment_id: None}, synchronize_session=False)
+        db.session.delete(assessment)
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        return _error(f'Could not delete the assessment: {exc}', 500)
     return jsonify({'success': True}), 200
 
 

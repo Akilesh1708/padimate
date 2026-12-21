@@ -287,13 +287,19 @@ function CollegeAdminDashboard() {
   };
 
   const removeAssessment = async (a) => {
-    if (!window.confirm(`Delete assessment "${a.name}" and all its submissions? This cannot be undone.`)) return;
+    if (!window.confirm('Are you sure you want to delete this assessment?')) return;
     try {
       await collegeAPI.deleteAssessment(a.id);
-      flash(`Assessment "${a.name}" deleted.`);
+      flash('Assessment deleted successfully.');
       if (currentAssessment?.id === a.id) {
         setCurrentAssessment(null);
-        try { localStorage.removeItem('padimate_current_assessment_id'); } catch (e) { /* ignore */ }
+        setStartedInSession(false);
+        setAssessmentQuestions([]);
+        try {
+          localStorage.removeItem('padimate_current_assessment_id');
+          localStorage.setItem('padimate_qb_view', 'create');
+        } catch (e) { /* ignore */ }
+        setView('create');
       }
       if (editingAssessmentId === a.id) {
         setEditingAssessmentId(null);
