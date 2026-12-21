@@ -123,7 +123,7 @@ function CollegeStudentAssessments() {
       setAnswers({});
       const initCodes = {};
       (detail.questions || []).filter((q) => q.kind === 'programming').forEach((q) => {
-        initCodes[String(q.id)] = { language: 'python', code: '' };
+        initCodes[String(q.id)] = { language: q.language || 'python', code: '' };
       });
       setCodes(initCodes);
       setAttemptStartedAt(startedAt || parseUtc(detail.attempt_started_at) || Date.now());

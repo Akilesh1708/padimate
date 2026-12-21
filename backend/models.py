@@ -654,7 +654,9 @@ class CollegeProgrammingQuestion(db.Model):
     constraints = db.Column(db.Text)
     sample_input = db.Column(db.Text)
     sample_output = db.Column(db.Text)
-    test_cases = db.Column(db.JSON, default=list)  # [{input, output}]
+    language = db.Column(db.String(30), default='')
+    time_limit = db.Column(db.Integer)  # minutes, optional
+    test_cases = db.Column(db.JSON, default=list)  # [{input, output, hidden}]
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self, include_tests=True):
@@ -665,6 +667,8 @@ class CollegeProgrammingQuestion(db.Model):
             'input_format': self.input_format, 'output_format': self.output_format,
             'constraints': self.constraints, 'sample_input': self.sample_input,
             'sample_output': self.sample_output,
+            'language': self.language or '',
+            'time_limit': self.time_limit,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }
         if include_tests:

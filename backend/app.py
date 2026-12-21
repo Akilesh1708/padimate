@@ -53,6 +53,17 @@ def create_app():
                 db.session.commit()
         except Exception:
             db.session.rollback()
+        try:
+            pcols = {c['name'] for c in db.inspect(db.engine).get_columns('college_programming_questions')}
+            if 'language' not in pcols:
+                db.session.execute(text(
+                    "ALTER TABLE college_programming_questions ADD COLUMN language VARCHAR(30) DEFAULT ''"))
+            if 'time_limit' not in pcols:
+                db.session.execute(text(
+                    "ALTER TABLE college_programming_questions ADD COLUMN time_limit INTEGER"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
 
     @app.route('/api/health')
     def health_check():

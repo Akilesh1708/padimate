@@ -7,6 +7,7 @@ Existing PADIMATE AI Practice (Quiz/CodeArena) is untouched.
 """
 import csv
 import io
+import json
 import os
 import re
 import tempfile
@@ -745,6 +746,29 @@ def download_question_template():
                      as_attachment=True, download_name='padimate-question-template.xlsx')
 
 
+@college_bp.route('/programming-questions/sample-template', methods=['GET'])
+def download_programming_template():
+    """Sample .xlsx template with the exact programming upload columns."""
+    admin, role, err = _require_admin()
+    if err:
+        return err
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(['Question Title', 'Problem Description', 'Programming Language',
+               'Difficulty Level', 'Sample Input', 'Sample Output', 'Marks',
+               'Time Limit', 'Public Test Cases', 'Hidden Test Cases', 'Expected Outputs'])
+    ws.append(['Sum of Two Numbers', 'Read two integers from input and print their sum.',
+               'Python', 'Easy', '1 2', '3', '5', '2', '3 4|5 6', '10 20', '7|11|30'])
+    ws.append(['Print Hello World', 'Print Hello World exactly as shown.',
+               'Java', 'Easy', '', 'Hello World', '2', '1', '', '', 'Hello World'])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                     as_attachment=True, download_name='padimate-programming-template.xlsx')
+
+
 @college_bp.route('/questions/upload', methods=['POST'])
 def upload_questions():
     """Bulk-create MCQ questions from CSV or Excel (.xlsx).
@@ -832,11 +856,96 @@ def list_programming_questions():
     return jsonify({'questions': [r.to_dict() for r in rows]}), 200
 
 
+_LANGUAGE_ALIASES = {
+    'python': 'python', 'py': 'python',
+    'java': 'java',
+    'javascript': 'javascript', 'js': 'javascript',
+    'c': 'c',
+    'cpp': 'cpp', 'c++': 'cpp', 'c-plus-plus': 'cpp', 'c plus plus': 'cpp',
+}
+
+
+def _normalize_language(value):
+    """Canonical editor language id, '' when blank, None when unsupported."""
+    s = str(value or '').strip().lower()
+    if not s:
+        return ''
+    return _LANGUAGE_ALIASES.get(s)
+
+
+def _split_case_list(cell):
+    """Split a bulk-upload test-case cell into entries.
+
+    Accepts a JSON array string, '|'-separated values, or one value per
+    line. Trailing empty entries (from a trailing separator) are dropped.
+    """
+    if cell is None:
+        return []
+    s = str(cell).strip()
+    if not s:
+        return []
+    if s.startswith('['):
+        try:
+            parsed = json.loads(s)
+            if isinstance(parsed, list):
+                out = []
+                for entry in parsed:
+                    if isinstance(entry, dict):
+                        out.append(str(entry.get('input', entry.get('in', ''))).strip())
+                    else:
+                        out.append(str(entry).strip())
+                while out and out[-1] == '':
+                    out.pop()
+                return out
+        except Exception:
+            pass
+    if '|' in s:
+        parts = s.split('|')
+    elif '\n' in s:
+        parts = s.split('\n')
+    else:
+        parts = [s]
+    parts = [p.strip() for p in parts]
+    while parts and parts[-1] == '':
+        parts.pop()
+    return parts
+
+
+def _build_test_cases(public_cell, hidden_cell, expected_cell):
+    """Pair public/hidden inputs with Expected Outputs (public first)."""
+    pub = _split_case_list(public_cell)
+    hid = _split_case_list(hidden_cell)
+    exp = _split_case_list(expected_cell)
+    inputs = pub + hid
+    if not inputs:
+        return [], None
+    if not exp:
+        return None, 'Expected Outputs are required when Public/Hidden Test Cases are given'
+    if len(exp) != len(inputs):
+        return None, (f'Expected Outputs count ({len(exp)}) must match the number of '
+                      f'test cases ({len(inputs)}: public + hidden)')
+    tests = [{'input': i, 'output': o, 'hidden': False} for i, o in zip(pub, exp[:len(pub)])]
+    tests += [{'input': i, 'output': o, 'hidden': True} for i, o in zip(hid, exp[len(pub):])]
+    return tests, None
+
+
 def _programming_fields(data):
     title = (data.get('title') or '').strip()
     description = (data.get('description') or '').strip()
     if not title or not description:
         return None, 'Title and description are required'
+    language = _normalize_language(data.get('language'))
+    if language is None:
+        return None, 'Unsupported Programming Language (use Python, Java, JavaScript, C or C++)'
+    time_limit = None
+    tl_raw = data.get('time_limit')
+    if tl_raw not in (None, ''):
+        try:
+            time_limit = int(float(str(tl_raw).strip()))
+        except (TypeError, ValueError):
+            return None, 'Time Limit must be a whole number of minutes'
+        if time_limit < 0:
+            return None, 'Time Limit cannot be negative'
     test_cases = data.get('test_cases') or []
     if not isinstance(test_cases, list) or not test_cases:
         test_cases = []
@@ -846,7 +955,11 @@ def _programming_fields(data):
     cleaned = []
     for tc in test_cases:
         if isinstance(tc, dict):
-            cleaned.append({'input': str(tc.get('input', '')), 'output': str(tc.get('output', ''))})
+            cleaned.append({
+                'input': str(tc.get('input', '')),
+                'output': str(tc.get('output', tc.get('expected_output', tc.get('expected', '')))),
+                'hidden': bool(tc.get('hidden')),
+            })
     difficulty = (data.get('difficulty') or 'Easy').strip()
     if difficulty not in DIFFICULTIES:
         difficulty = 'Easy'
@@ -860,6 +973,8 @@ def _programming_fields(data):
         'subject': (data.get('subject') or '').strip(),
         'topic': (data.get('topic') or '').strip(),
         'difficulty': difficulty,
+        'language': language,
+        'time_limit': time_limit,
         'test_cases': cleaned,
     }
     return fields, None
@@ -900,9 +1015,13 @@ def create_programming_question():
 def parse_programming_preview():
     """Parse CSV/Excel coding questions for preview. Saves nothing.
 
-    Columns (case-insensitive): Title, Subject, Difficulty, Description,
-    Input Format, Output Format, Constraints, Sample Input, Sample Output.
-    The sample pair becomes the single test case on import.
+    Columns (case-insensitive): Question Title, Problem Description,
+    Programming Language, Difficulty Level, Sample Input, Sample Output,
+    Marks, Time Limit, Public Test Cases, Hidden Test Cases,
+    Expected Outputs. Multiple test cases in one cell are '|'-separated
+    (or one per line / a JSON array); Expected Outputs pair public cases
+    first, then hidden. With no test-case columns the sample pair becomes
+    the single public test case.
     """
     admin, role, err = _require_admin()
     if err:
@@ -913,18 +1032,20 @@ def parse_programming_preview():
     if not rows:
         return _error('No question rows found in this file')
     out = []
+    seen_titles = set()
     for entry in rows:
         item = {
             'row': entry['row'],
-            'title': entry.get('title', ''),
-            'subject': entry.get('subject', ''),
-            'difficulty': entry.get('difficulty', '') or 'Easy',
+            'title': '',
+            'subject': '',
+            'difficulty': 'Easy',
             'description': '',
-            'input_format': '',
-            'output_format': '',
-            'constraints': '',
+            'language': '',
+            'time_limit': None,
+            'marks': 1,
             'sample_input': '',
             'sample_output': '',
+            'test_cases': [],
         }
         # _parse_uploaded_questions normalizes MCQ aliases; programming
         # columns outside that set are re-read from the raw row keys.
@@ -935,25 +1056,155 @@ def parse_programming_preview():
                 if k in lowered and lowered[k] not in (None, ''):
                     return str(lowered[k]).strip()
             return fallback
-        item['title'] = pick2(('title', 'question', 'question_text', 'name'), item['title'])
-        item['description'] = pick2(('description', 'question', 'question_text', 'problem'), '')
-        item['input_format'] = pick2(('input_format', 'input format', 'input'), '')
-        item['output_format'] = pick2(('output_format', 'output format', 'output'), '')
-        item['constraints'] = pick2(('constraints', 'constraint'), '')
-        item['sample_input'] = pick2(('sample_input', 'sample input', 'example input'), '')
-        item['sample_output'] = pick2(('sample_output', 'sample output', 'example output'), '')
-        item['subject'] = pick2(('subject',), item['subject'])
-        d = item['difficulty'].strip()
-        item['difficulty'] = d if d in DIFFICULTIES else 'Easy'
-        item['error'] = None
-        if not item['title'].strip():
-            item['error'] = 'Title is required'
-        elif not item['description'].strip():
-            item['error'] = 'Description is required'
-        elif not item['sample_input'].strip() and not item['sample_output'].strip():
-            item['error'] = 'Sample Input/Output required (used as test case)'
+        title = pick2(('title', 'question title', 'name'))
+        description = pick2(('description', 'problem description', 'problem', 'question', 'question_text'))
+        language_raw = pick2(('programming language', 'language'))
+        difficulty_raw = pick2(('difficulty', 'difficulty level', 'level'))
+        sample_input = pick2(('sample_input', 'sample input', 'example input'))
+        sample_output = pick2(('sample_output', 'sample output', 'example output'))
+        subject = pick2(('subject',))
+        marks_raw = pick2(('marks', 'mark'))
+        time_raw = pick2(('time limit', 'time_limit', 'time limit (minutes)'))
+        public_cell = pick2(('public test cases', 'public test case', 'public tests'))
+        hidden_cell = pick2(('hidden test cases', 'hidden test case', 'hidden tests'))
+        expected_cell = pick2(('expected outputs', 'expected output', 'expected'))
+        item.update({'title': title, 'description': description, 'subject': subject,
+                     'sample_input': sample_input, 'sample_output': sample_output})
+        if not any([title, description, language_raw, difficulty_raw, sample_input,
+                    sample_output, marks_raw, time_raw, public_cell, hidden_cell, expected_cell]):
+            item['error'] = 'Blank row'
+            out.append(item)
+            continue
+        error = None
+        # difficulty (case-insensitive Easy/Medium/Hard)
+        diff_norm = 'Easy'
+        if difficulty_raw:
+            matched = [d for d in DIFFICULTIES if d.lower() == difficulty_raw.strip().lower()]
+            if matched:
+                diff_norm = matched[0]
+            else:
+                error = 'Difficulty Level must be Easy, Medium or Hard'
+        item['difficulty'] = diff_norm
+        # programming language
+        lang = _normalize_language(language_raw)
+        if error is None and lang is None:
+            error = 'Unsupported Programming Language (use Python, Java, JavaScript, C or C++)'
+        item['language'] = lang or ''
+        # marks
+        marks = 1
+        if error is None and marks_raw:
+            try:
+                marks = float(marks_raw)
+                if marks <= 0:
+                    error = 'Marks must be greater than 0'
+            except (TypeError, ValueError):
+                error = 'Marks must be a number'
+        item['marks'] = marks
+        # time limit (minutes)
+        time_limit = None
+        if error is None and time_raw:
+            try:
+                time_limit = int(float(time_raw))
+                if time_limit < 0:
+                    error = 'Time Limit cannot be negative'
+            except (TypeError, ValueError):
+                error = 'Time Limit must be a whole number of minutes'
+        item['time_limit'] = time_limit
+        # test cases: public + hidden inputs paired with Expected Outputs
+        tests = []
+        if error is None:
+            tests, terr = _build_test_cases(public_cell, hidden_cell, expected_cell)
+            if terr:
+                error = terr
+            elif not tests:
+                if sample_input.strip() or sample_output.strip():
+                    tests = [{'input': sample_input, 'output': sample_output, 'hidden': False}]
+                else:
+                    error = 'Sample Input/Output or test cases are required'
+        item['test_cases'] = tests or []
+        if error is None and not sample_input.strip() and item['test_cases']:
+            item['sample_input'] = item['test_cases'][0]['input']
+        if error is None and not sample_output.strip() and item['test_cases']:
+            item['sample_output'] = item['test_cases'][0]['output']
+        if error is None and not title.strip():
+            error = 'Title is required'
+        elif error is None and not description.strip():
+            error = 'Description is required'
+        if error is None:
+            norm = title.strip().lower()
+            if norm in seen_titles:
+                error = 'Duplicate question title in this file'
+            else:
+                seen_titles.add(norm)
+        item['error'] = error
         out.append(item)
-    return jsonify({'rows': out, 'total_rows': len(out)}), 200
+    non_blank = [i for i in out if i['error'] != 'Blank row']
+    return jsonify({'rows': out, 'total_rows': len(out),
+                    'valid_count': sum(1 for i in non_blank if not i['error']),
+                    'invalid_count': sum(1 for i in non_blank if i['error'])}), 200
+
+
+@college_bp.route('/programming-questions/import', methods=['POST'])
+def import_programming_questions():
+    """Bulk-import previewed programming questions into one assessment.
+
+    Duplicates (same normalized title already linked to this assessment,
+    or repeated within the payload) are skipped, not errors.
+    """
+    admin, role, err = _require_admin()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    if not data.get('assessment_id'):
+        return _error('assessment_id is required — create an assessment first', 400)
+    try:
+        assessment = CollegeAssessment.query.get(int(data['assessment_id']))
+    except (TypeError, ValueError):
+        assessment = None
+    college_id = _scope_college_id(admin, role, data.get('college_id'))
+    if not college_id:
+        return _error('college_id is required')
+    if not assessment or assessment.college_id != college_id:
+        return _error('Selected assessment not found in this college', 404)
+    if (assessment.question_type or 'mcq') != 'programming':
+        return _error('This assessment is an MCQ assessment — use the MCQ Question Bank', 400)
+
+    existing_titles = set()
+    for link in CollegeAssessmentQuestion.query.filter_by(
+            assessment_id=assessment.id, kind='programming').all():
+        q = CollegeProgrammingQuestion.query.get(link.question_id)
+        if q:
+            existing_titles.add((q.title or '').strip().lower())
+
+    imported = 0
+    skipped_duplicates = 0
+    errors = []
+    for item in (data.get('questions') or []):
+        row_no = item.get('row', '')
+        fields, problem = _programming_fields(item)
+        if problem:
+            errors.append({'row': row_no, 'error': problem})
+            continue
+        norm = fields['title'].strip().lower()
+        if norm in existing_titles:
+            skipped_duplicates += 1
+            continue
+        try:
+            marks = float(item.get('marks') or 1)
+        except (TypeError, ValueError):
+            marks = 1
+        if marks <= 0:
+            errors.append({'row': row_no, 'error': 'Marks must be greater than 0'})
+            continue
+        question = CollegeProgrammingQuestion(college_id=college_id, created_by=admin.id, **fields)
+        db.session.add(question)
+        db.session.flush()
+        _link_question_to_assessment(question, assessment, marks, kind='programming')
+        existing_titles.add(norm)
+        imported += 1
+    db.session.commit()
+    return jsonify({'imported': imported, 'skipped_duplicates': skipped_duplicates,
+                    'failed': len(errors), 'errors': errors}), 201
 
 
 @college_bp.route('/programming-questions/<int:question_id>', methods=['PUT'])
@@ -968,7 +1219,8 @@ def update_programming_question(question_id):
     merged = question.to_dict()
     merged.update({k: data[k] for k in
                    ('title', 'description', 'input_format', 'output_format', 'constraints',
-                    'sample_input', 'sample_output', 'subject', 'topic', 'difficulty', 'test_cases')
+                    'sample_input', 'sample_output', 'subject', 'topic', 'difficulty',
+                    'language', 'time_limit', 'test_cases')
                    if k in data})
     fields, problem = _programming_fields(merged)
     if problem:

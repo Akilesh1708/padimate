@@ -472,6 +472,22 @@ function CollegeAdminDashboard() {
     }
   };
 
+  const downloadProgTemplate = async () => {
+    try {
+      const res = await collegeAPI.downloadProgrammingTemplate();
+      const url = window.URL.createObjectURL(new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'padimate-programming-template.xlsx';
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not download the sample template.');
+    }
+  };
+
   const updatePreviewRow = (idx, field, value) => {
     setPreviewRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [field]: value } : r)));
   };
@@ -632,45 +648,65 @@ function CollegeAdminDashboard() {
   const importProgPreview = async () => {
     if (importingProg || progPreviewRows.length === 0 || !currentAssessment) return;
     const rows = progPreviewRows.map((r) => ({
+      row: r.row,
       title: String(r.title || '').trim(),
       description: String(r.description || '').trim(),
-      input_format: String(r.input_format || '').trim(),
-      output_format: String(r.output_format || '').trim(),
-      constraints: String(r.constraints || '').trim() || null,
+      language: String(r.language || '').trim(),
+      difficulty: r.difficulty || 'Easy',
+      subject: String(r.subject || '').trim() || currentAssessment.subject || '',
       sample_input: String(r.sample_input || '').trim() || null,
       sample_output: String(r.sample_output || '').trim() || null,
-      subject: String(r.subject || '').trim() || currentAssessment.subject || '',
-      difficulty: r.difficulty || 'Easy',
-      marks: 1,
-      test_cases: [],
+      marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
+      time_limit: (r.time_limit === '' || r.time_limit === null || r.time_limit === undefined) ? null : Number(r.time_limit),
+      test_cases: (r.test_cases || []).map((tc) => ({
+        input: String(tc.input ?? ''), output: String(tc.output ?? ''), hidden: !!tc.hidden,
+      })),
     }));
-    for (let i = 0; i < rows.length; i++) {
-      const problem = validateProg(rows[i], `Row ${progPreviewRows[i].row}`);
-      if (problem) {
-        setProgPreviewRows((prev) => prev.map((r, j) => (j === i ? { ...r, error: problem } : r)));
-        return fail(problem);
+    const payload = [];
+    let skippedInvalid = 0;
+    rows.forEach((row, i) => {
+      let problem = validateProg(row, `Row ${row.row}`);
+      if (!problem && row.test_cases.length === 0) {
+        problem = `Row ${row.row}: Sample Input/Output or test cases are required.`;
       }
+      if (problem) {
+        skippedInvalid += 1;
+        setProgPreviewRows((prev) => prev.map((r, j) => (j === i ? { ...r, error: problem } : r)));
+      } else if (progPreviewRows[i].error) {
+        skippedInvalid += 1;
+      } else {
+        payload.push(row);
+      }
+    });
+    if (payload.length === 0) {
+      return fail('No valid rows to import — fix the errors marked in the preview and try again.');
     }
     setImportingProg(true);
     setError('');
-    let saved = 0;
     try {
-      for (let i = 0; i < rows.length; i++) {
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          await collegeAPI.createProgrammingQuestion({ ...rows[i], assessment_id: currentAssessment.id });
-          saved++;
-        } catch (err) {
-          fail(`Row ${progPreviewRows[i].row}: ${err?.response?.data?.error || 'could not be imported.'} ${saved} question(s) were imported before this error.`);
-          loadProgrammingQuestions(currentAssessment.id);
-          return;
-        }
+      const res = await collegeAPI.importProgrammingQuestions({
+        assessment_id: currentAssessment.id, questions: payload,
+      });
+      const { imported = 0, skipped_duplicates: skipped = 0, errors = [] } = res.data || {};
+      if (errors.length > 0) {
+        setProgPreviewRows((prev) => prev.map((r) => {
+          const hit = errors.find((e) => String(e.row) === String(r.row));
+          return hit ? { ...r, error: hit.error } : r;
+        }));
+        fail(`${errors.length} row(s) could not be imported — see the errors in the preview. ${imported} question(s) were imported.`);
+      } else {
+        flash(`${imported} programming question(s) imported successfully into "${currentAssessment.name}".${skipped ? ` ${skipped} duplicate(s) already in this assessment were skipped.` : ''}${skippedInvalid ? ` ${skippedInvalid} invalid row(s) were not imported — see the preview.` : ''}`);
       }
-      flash(`${saved} programming question(s) imported successfully into "${currentAssessment.name}".`);
-      setProgPreviewRows([]);
-      setProgUploadFile(null);
-      loadProgrammingQuestions(currentAssessment.id);
-      loadAssessmentsList();
+      if (imported > 0) {
+        loadProgrammingQuestions(currentAssessment.id);
+        loadAssessmentsList();
+      }
+      if (errors.length === 0 && skippedInvalid === 0) {
+        setProgPreviewRows([]);
+        setProgUploadFile(null);
+      }
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Import failed. Please check the file and try again.');
     } finally {
       setImportingProg(false);
     }
@@ -1210,11 +1246,18 @@ function CollegeAdminDashboard() {
                               ? <span><span className="spinner-border spinner-border-sm me-2"></span>Reading file…</span>
                               : <span><i className="bi bi-upload me-1"></i>Upload CSV / Excel File</span>}
                           </button>
+                          <button type="button" className="btn btn-outline-success btn-sm" style={{ borderRadius: 10, fontSize: 13 }}
+                            disabled={parsingProg || importingProg} onClick={downloadProgTemplate}>
+                            <i className="bi bi-download me-1"></i>Download Sample Excel Template
+                          </button>
                         </div>
                         {progUploadFile && <div className="text-muted mb-1" style={{ fontSize: 12.5 }}>Selected: {progUploadFile.name}</div>}
                         <p className="text-muted mb-0" style={{ fontSize: 12.5 }}>
-                          Columns: Title | Subject | Difficulty | Description | Input Format | Output Format | Constraints | Sample Input | Sample Output.
-                          The sample pair becomes the test case. The file is only previewed first — nothing is saved until you click Import Questions.
+                          Columns: Question Title | Problem Description | Programming Language | Difficulty Level (Easy/Medium/Hard) |
+                          Sample Input | Sample Output | Marks | Time Limit (minutes) | Public Test Cases | Hidden Test Cases | Expected Outputs.
+                          Separate multiple test cases with | — Expected Outputs are in order: public cases first, then hidden.
+                          If no test-case columns are given, the sample pair becomes the test case.
+                          The file is only previewed first — nothing is saved until you click Import Questions.
                         </p>
                       </div>
                     )}
@@ -1271,7 +1314,12 @@ function CollegeAdminDashboard() {
                         <h5 className="fw-bold mb-0" style={{ fontSize: 15 }}>
                           <i className="bi bi-eye me-2" style={{ color: '#4F46E5' }}></i>Preview — {progPreviewRows.length} question(s)
                         </h5>
-                        <span className="text-muted" style={{ fontSize: 12.5 }}>Review and edit below. Nothing is saved until you click Import Questions.</span>
+                        <span className="text-muted" style={{ fontSize: 12.5 }}>
+                          Review and edit below. Nothing is saved until you click Import Questions.{' '}
+                          <strong>
+                            {progPreviewRows.filter((r) => !r.error).length} valid · {progPreviewRows.filter((r) => r.error).length} invalid
+                          </strong>
+                        </span>
                       </div>
                       <div className="table-responsive">
                         <table className="table table-bordered align-middle" style={{ fontSize: 12.5 }}>
@@ -1280,6 +1328,11 @@ function CollegeAdminDashboard() {
                               <th style={{ minWidth: 44 }}>Row</th>
                               <th style={{ minWidth: 160 }}>Title</th>
                               <th style={{ minWidth: 220 }}>Description</th>
+                              <th style={{ minWidth: 110 }}>Language</th>
+                              <th style={{ minWidth: 100 }}>Difficulty</th>
+                              <th style={{ minWidth: 70 }}>Marks</th>
+                              <th style={{ minWidth: 80 }}>Time Limit</th>
+                              <th style={{ minWidth: 130 }}>Test Cases</th>
                               <th style={{ minWidth: 110 }}>Sample Input</th>
                               <th style={{ minWidth: 110 }}>Sample Output</th>
                               <th style={{ minWidth: 150 }}>Error</th>
@@ -1294,6 +1347,19 @@ function CollegeAdminDashboard() {
                                   onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} /></td>
                                 <td><textarea className="form-control form-control-sm" style={fld} rows={2} value={r.description} disabled={importingProg}
                                   onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} /></td>
+                                <td><input className="form-control form-control-sm" style={fld} value={r.language || ''} disabled={importingProg} placeholder="Python"
+                                  onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, language: e.target.value } : x)))} /></td>
+                                <td><input className="form-control form-control-sm" style={fld} value={r.difficulty || 'Easy'} disabled={importingProg}
+                                  onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, difficulty: e.target.value } : x)))} /></td>
+                                <td><input type="number" min="0.5" step="any" className="form-control form-control-sm" style={fld} value={r.marks ?? 1} disabled={importingProg}
+                                  onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, marks: e.target.value } : x)))} /></td>
+                                <td><input type="number" min="0" className="form-control form-control-sm" style={fld} value={r.time_limit ?? ''} disabled={importingProg} placeholder="min (optional)"
+                                  onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, time_limit: e.target.value } : x)))} /></td>
+                                <td>
+                                  <span className="text-muted">
+                                    {(r.test_cases || []).filter((tc) => !tc.hidden).length} public · {(r.test_cases || []).filter((tc) => tc.hidden).length} hidden
+                                  </span>
+                                </td>
                                 <td><textarea className="form-control form-control-sm font-monospace" style={fld} rows={2} value={r.sample_input} disabled={importingProg}
                                   onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, sample_input: e.target.value } : x)))} /></td>
                                 <td><textarea className="form-control form-control-sm font-monospace" style={fld} rows={2} value={r.sample_output} disabled={importingProg}
