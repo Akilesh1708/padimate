@@ -1020,28 +1020,10 @@ function CollegeAdminDashboard() {
               </div>
               <form onSubmit={startAssessment}>
                 <div className="row g-2 mb-2">
-                  <div className="col-md-4">
+                  <div className="col-md-8">
                     <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Assessment Name *</label>
                     {inp(assessmentForm, 'name', setAssessmentForm, { required: true, placeholder: 'e.g. Midterm Maths Test' })}
                   </div>
-                  <div className="col-md-2">
-                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Subject *</label>
-                    {inp(assessmentForm, 'subject', setAssessmentForm, { required: true, placeholder: 'e.g. Mathematics' })}
-                  </div>
-                  <div className="col-md-2">
-                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Department (blank = all)</label>
-                    {inp(assessmentForm, 'department', setAssessmentForm, { placeholder: 'e.g. CSE' })}
-                  </div>
-                  <div className="col-md-2">
-                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Year (blank = all)</label>
-                    {inp(assessmentForm, 'year', setAssessmentForm, { placeholder: 'e.g. 3' })}
-                  </div>
-                  <div className="col-md-2">
-                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Section (blank = all)</label>
-                    {inp(assessmentForm, 'section', setAssessmentForm, { placeholder: 'e.g. A' })}
-                  </div>
-                </div>
-                <div className="row g-2 mb-2">
                   <div className="col-md-4">
                     <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Question Type *</label>
                     <select className="form-control" style={fld} value={assessmentForm.question_type || 'mcq'}
@@ -1049,6 +1031,24 @@ function CollegeAdminDashboard() {
                       <option value="mcq">MCQ</option>
                       <option value="programming">Programming</option>
                     </select>
+                  </div>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Subject *</label>
+                    {inp(assessmentForm, 'subject', setAssessmentForm, { required: true, placeholder: 'e.g. Mathematics' })}
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Department (blank = all)</label>
+                    {inp(assessmentForm, 'department', setAssessmentForm, { placeholder: 'e.g. CSE' })}
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Year (blank = all)</label>
+                    {inp(assessmentForm, 'year', setAssessmentForm, { placeholder: 'e.g. 3' })}
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Section (blank = all)</label>
+                    {inp(assessmentForm, 'section', setAssessmentForm, { placeholder: 'e.g. A' })}
                   </div>
                 </div>
                 <div className="row g-2 mb-3">
@@ -1062,12 +1062,12 @@ function CollegeAdminDashboard() {
                     <input type="number" min="0" step="any" className="form-control" style={fld} value={assessmentForm.passing_marks}
                       onChange={(e) => setAssessmentForm({ ...assessmentForm, passing_marks: e.target.value })} placeholder="0" />
                   </div>
-                  <div className="col-md-3">
+                  <div className="col-md-4">
                     <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Start Date &amp; Time *</label>
                     <input type="datetime-local" className="form-control" style={fld} value={assessmentForm.start_at}
                       onChange={(e) => setAssessmentForm({ ...assessmentForm, start_at: e.target.value })} />
                   </div>
-                  <div className="col-md-3">
+                  <div className="col-md-4">
                     <label className="form-label fw-semibold" style={{ fontSize: 12 }}>End Date &amp; Time *</label>
                     <input type="datetime-local" className="form-control" style={fld} value={assessmentForm.end_at}
                       onChange={(e) => setAssessmentForm({ ...assessmentForm, end_at: e.target.value })} />
