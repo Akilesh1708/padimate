@@ -390,6 +390,7 @@ def _execute_local_dev(language, code, stdin):
         'javascript': (['node', 'main.js'], 'main.js'),
         'typescript': (['node', 'main.js'], 'main.ts'),
     }
+    compiler_dir = ''
     with tempfile.TemporaryDirectory() as tmp:
         compile_output = ''
         if language in runners:
@@ -415,13 +416,23 @@ def _execute_local_dev(language, code, stdin):
         elif language in ('c', 'cpp'):
             compiler = shutil.which('gcc' if language == 'c' else 'g++')
             if not compiler:
+                # Dev convenience: find a winget-installed MinGW even when
+                # this process predates the PATH update.
+                import glob as _glob
+                exe_name = 'gcc.exe' if language == 'c' else 'g++.exe'
+                hits = _glob.glob(os.path.expandvars(
+                    r'%LOCALAPPDATA%\Microsoft\WinGet\Packages\*\mingw64\bin\\' + exe_name))
+                compiler = hits[0] if hits else None
+            if not compiler:
                 raise RuntimeError(f'No local compiler for {language}')
+            compiler_dir = os.path.dirname(compiler)
             ext = 'c' if language == 'c' else 'cpp'
             src = os.path.join(tmp, f'main.{ext}')
             exe = os.path.join(tmp, 'prog.exe' if os.name == 'nt' else 'prog')
             with open(src, 'w', encoding='utf-8') as fh:
                 fh.write(code)
-            comp = subprocess.run([compiler, src, '-o', exe], capture_output=True, text=True, timeout=20, cwd=tmp)
+            link_flags = ['-static-libgcc'] + (['-static-libstdc++'] if language == 'cpp' else [])
+            comp = subprocess.run([compiler, src, '-o', exe] + link_flags, capture_output=True, text=True, timeout=20, cwd=tmp)
             compile_output = (comp.stderr or comp.stdout or '') if comp.returncode != 0 else ''
             if compile_output:
                 return {'status': 'compile_error', 'judge_status': 'compile_error', 'stdout': '',
@@ -437,6 +448,9 @@ def _execute_local_dev(language, code, stdin):
             'PATH', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
             'SystemRoot', 'windir', 'APPDATA', 'LOCALAPPDATA',
             'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE') if k in os.environ}
+        if compiler_dir:
+            # MinGW-built exes need their runtime DLLs (libstdc++ etc.) on PATH
+            safe_env['PATH'] = compiler_dir + os.pathsep + safe_env.get('PATH', '')
         try:
             proc = subprocess.run(cmd, input=stdin or '', capture_output=True, text=True,
                                   timeout=5, cwd=tmp, env=safe_env)
