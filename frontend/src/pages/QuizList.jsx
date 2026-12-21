@@ -27,13 +27,44 @@ function QuizList() {
   const navigate = useNavigate();
   const [quizzes, setQuizzes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
 
   useEffect(() => {
-    quizAPI.getAll()
-      .then(res => setQuizzes(res.data))
-      .catch(err => console.error('Failed to load quizzes'))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    // Transient failures (e.g. serverless cold start) get one retry;
+    // persistent failures stay on this page with an inline error instead
+    // of the module appearing to exit. (401 expired-session handling is
+    // left to the API interceptor.)
+    (async () => {
+      try {
+        const res = await quizAPI.getAll();
+        if (cancelled) return;
+        setQuizzes(Array.isArray(res.data) ? res.data : (res.data?.quizzes || []));
+        setError('');
+      } catch (err) {
+        if (cancelled) return;
+        if (!err.response) {
+          await new Promise((r) => setTimeout(r, 1500));
+          if (cancelled) return;
+          try {
+            const res2 = await quizAPI.getAll();
+            if (cancelled) return;
+            setQuizzes(Array.isArray(res2.data) ? res2.data : (res2.data?.quizzes || []));
+            setError('');
+            return;
+          } catch (e2) {
+            if (!cancelled) setError('Quizzes could not be loaded right now. Please check your connection and try again.');
+          }
+        } else {
+          setError('Quizzes could not be loaded right now. Please try again.');
+        }
+        console.error('Failed to load quizzes', err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   if (loading) return (
@@ -72,6 +103,13 @@ function QuizList() {
               style={{ paddingLeft: 36, borderRadius: 10, border: '2px solid #e5e7eb', fontSize: 13, height: 42 }} />
           </div>
         </div>
+        {error && (
+          <div className="alert alert-danger d-flex align-items-center gap-2 flex-wrap py-2 mb-3" style={{ fontSize: 13 }}>
+            <i className="bi bi-exclamation-triangle me-1"></i><span className="flex-grow-1">{error}</span>
+            <button type="button" className="btn btn-sm btn-outline-danger" style={{ borderRadius: 8, fontSize: 12 }}
+              onClick={() => window.location.reload()}>Retry</button>
+          </div>
+        )}
         {filtered.length === 0 ? (
           <div className="text-center py-5">
             <i className="bi bi-journal-x" style={{ fontSize: 48, color: '#d1d5db' }}></i>
