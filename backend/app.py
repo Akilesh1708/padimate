@@ -43,6 +43,16 @@ def create_app():
     # altering or removing existing tables/records.
     with app.app_context():
         db.create_all()
+        # Additive column migration that must also run in production
+        # (serverless imports never reach the __main__ block below).
+        try:
+            cols = {c['name'] for c in db.inspect(db.engine).get_columns('college_assessments')}
+            if 'question_type' not in cols:
+                db.session.execute(text(
+                    "ALTER TABLE college_assessments ADD COLUMN question_type VARCHAR(20) DEFAULT 'mcq'"))
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
 
     @app.route('/api/health')
     def health_check():
@@ -116,6 +126,7 @@ if __name__ == '__main__':
         add_column_if_not_exists('admin', 'department VARCHAR(100)')
         add_column_if_not_exists('admin', 'can_create_assessments BOOLEAN DEFAULT 0')
         add_column_if_not_exists('college_assessments', "status VARCHAR(20) DEFAULT 'published'")
+        add_column_if_not_exists('college_assessments', "question_type VARCHAR(20) DEFAULT 'mcq'")
         add_column_if_not_exists('college_assessments', 'assigned_student_ids JSON')
         add_column_if_not_exists('college_questions', 'assessment_id INTEGER')
         existing_admin = Admin.query.filter_by(username='admin').first()

@@ -679,6 +679,7 @@ class CollegeAssessment(db.Model):
     created_by = db.Column(db.Integer, db.ForeignKey('admin.id'))
     name = db.Column(db.String(300), nullable=False)
     subject = db.Column(db.String(100), default='')
+    question_type = db.Column(db.String(20), default='mcq')  # mcq | programming
     department = db.Column(db.String(100), default='')  # blank = all departments in college
     year = db.Column(db.String(20), default='')
     section = db.Column(db.String(20), default='')
@@ -697,7 +698,8 @@ class CollegeAssessment(db.Model):
     def to_dict(self):
         return {
             'id': self.id, 'college_id': self.college_id, 'created_by': self.created_by,
-            'name': self.name, 'subject': self.subject, 'department': self.department,
+            'name': self.name, 'subject': self.subject, 'question_type': self.question_type or 'mcq',
+            'department': self.department,
             'year': self.year, 'section': self.section,
             'duration_minutes': self.duration_minutes, 'total_marks': self.total_marks,
             'passing_marks': self.passing_marks,

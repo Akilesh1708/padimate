@@ -18,8 +18,14 @@ const blankForm = (subject = '') => ({
   difficulty: 'Easy', marks: 1,
 });
 const emptyAssessmentForm = () => ({
-  name: '', subject: '', department: '', year: '', section: '',
+  name: '', subject: '', department: '', year: '', section: '', question_type: 'mcq',
   duration_minutes: '', passing_marks: '', start_at: '', end_at: '',
+});
+const blankProgForm = (subject = '') => ({
+  title: '', subject, difficulty: 'Easy', description: '',
+  input_format: '', output_format: '', constraints: '',
+  sample_input: '', sample_output: '', marks: 1,
+  test_cases: [{ input: '', output: '' }],
 });
 
 // College Admin Dashboard workflow:
@@ -55,6 +61,13 @@ function CollegeAdminDashboard() {
   const [editing, setEditing] = useState(null); // {id, ...fields}
   const [finishing, setFinishing] = useState(false);
   const [qbMode, setQbMode] = useState('manual'); // manual | upload
+  const [progForms, setProgForms] = useState([]);
+  const [progQuestions, setProgQuestions] = useState([]);
+  const [editingProg, setEditingProg] = useState(null);
+  const [progPreviewRows, setProgPreviewRows] = useState([]);
+  const [progUploadFile, setProgUploadFile] = useState(null);
+  const [parsingProg, setParsingProg] = useState(false);
+  const [importingProg, setImportingProg] = useState(false);
   const [uploadFile, setUploadFile] = useState(null);
   const [parsing, setParsing] = useState(false);
   const [previewRows, setPreviewRows] = useState([]);
@@ -86,6 +99,17 @@ function CollegeAdminDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const loadProgrammingQuestions = useCallback(async (assessmentId) => {
+    if (!assessmentId) return;
+    try {
+      const res = await collegeAPI.listProgrammingQuestions({ assessment_id: assessmentId });
+      setProgQuestions(res.data.questions || []);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Failed to load programming questions.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const loadAssessmentsList = useCallback(async () => {
     try {
       const params = isSuper && selectedCollegeId ? { college_id: Number(selectedCollegeId) } : {};
@@ -110,6 +134,9 @@ function CollegeAdminDashboard() {
       try { localStorage.setItem('padimate_current_assessment_id', String(a.id)); } catch (e) { /* ignore */ }
       if (shouldOpen) {
         setForms([]);
+        setProgForms([]);
+        setProgPreviewRows([]);
+        setEditingProg(null);
         setCountInput('');
         setPreviewRows([]);
         setEditing(null);
@@ -118,7 +145,8 @@ function CollegeAdminDashboard() {
         try { localStorage.setItem('padimate_qb_view', 'questions'); } catch (e) { /* ignore */ }
         setView('questions');
       }
-      loadAssessmentQuestions(a.id);
+      if (a.question_type === 'programming') loadProgrammingQuestions(a.id);
+      else loadAssessmentQuestions(a.id);
     } catch (err) {
       // Stale saved ID (deleted/other college): forget it so the
       // dashboard does not retry it on every load. Data stays in DB.
@@ -201,6 +229,7 @@ function CollegeAdminDashboard() {
         const res = await collegeAPI.updateAssessment(editingAssessmentId, {
           name: f.name.trim(),
           subject: f.subject.trim(),
+          question_type: f.question_type || 'mcq',
           department: f.department.trim(),
           year: f.year.trim(),
           section: f.section.trim(),
@@ -218,6 +247,7 @@ function CollegeAdminDashboard() {
       const res = await collegeAPI.createAssessment({
         name: f.name.trim(),
         subject: f.subject.trim(),
+        question_type: f.question_type || 'mcq',
         department: f.department.trim(),
         year: f.year.trim(),
         section: f.section.trim(),
@@ -274,7 +304,7 @@ function CollegeAdminDashboard() {
       const d = res.data;
       setEditingAssessmentId(a.id);
       setAssessmentForm({
-        name: d.name, subject: d.subject || '', department: d.department || '',
+        name: d.name, subject: d.subject || '', question_type: d.question_type || 'mcq', department: d.department || '',
         year: d.year || '', section: d.section || '',
         duration_minutes: d.duration_minutes, passing_marks: d.passing_marks,
         start_at: toLocalInput(d.start_at), end_at: toLocalInput(d.end_at),
@@ -492,6 +522,207 @@ function CollegeAdminDashboard() {
     }
   };
 
+  // ---------- Programming Question Bank (manual + CSV/Excel) ----------
+  const generateProgForms = () => {
+    if (saving) return;
+    const n = Number(countInput);
+    if (!Number.isInteger(n) || n < 1) return fail('Enter a valid number of questions (1 or more).');
+    if (n > 500) return fail('Please enter 500 or fewer questions at a time.');
+    setError('');
+    setProgForms(Array.from({ length: n }, () => blankProgForm(currentAssessment?.subject || '')));
+  };
+
+  const updateProgForm = (idx, field, value) => {
+    setProgForms((prev) => prev.map((x, i) => (i === idx ? { ...x, [field]: value } : x)));
+  };
+
+  const validateProg = (x, label) => {
+    if (!String(x.title || '').trim()) return `${label}: Title is required.`;
+    if (!String(x.description || '').trim()) return `${label}: Description is required.`;
+    if (x.marks !== undefined && x.marks !== '' && !(Number(x.marks) > 0)) return `${label}: Marks must be a positive number.`;
+    return null;
+  };
+
+  const progPayload = (f) => ({
+    title: f.title.trim(),
+    subject: (f.subject || '').trim(),
+    difficulty: f.difficulty || 'Easy',
+    description: f.description.trim(),
+    input_format: (f.input_format || '').trim(),
+    output_format: (f.output_format || '').trim(),
+    constraints: (f.constraints || '').trim() || null,
+    sample_input: (f.sample_input || '').trim() || null,
+    sample_output: (f.sample_output || '').trim() || null,
+    marks: Number(f.marks) > 0 ? Number(f.marks) : 1,
+    test_cases: (f.test_cases || []).filter((tc) => String(tc.input || '').trim() !== '' || String(tc.output || '').trim() !== ''),
+    assessment_id: currentAssessment.id,
+  });
+
+  const saveProgAll = async () => {
+    if (saving || progForms.length === 0 || !currentAssessment) return;
+    for (let i = 0; i < progForms.length; i++) {
+      const problem = validateProg(progForms[i], `Question ${i + 1}`);
+      if (problem) return fail(problem);
+    }
+    setSaving(true);
+    setError('');
+    let saved = 0;
+    try {
+      for (let i = 0; i < progForms.length; i++) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await collegeAPI.createProgrammingQuestion(progPayload(progForms[i]));
+          saved++;
+        } catch (err) {
+          fail(`Question ${i + 1}: ${err?.response?.data?.error || 'could not be saved.'} ${saved} question(s) were saved before this error.`);
+          loadProgrammingQuestions(currentAssessment.id);
+          return;
+        }
+      }
+      flash(`${saved} programming question(s) added successfully to "${currentAssessment.name}".`);
+      setProgForms([]);
+      setCountInput('');
+      loadProgrammingQuestions(currentAssessment.id);
+      loadAssessmentsList();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onProgFileChosen = (e) => {
+    const file = e.target.files?.[0] || null;
+    setProgUploadFile(file);
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx') && !lower.endsWith('.xls')) {
+      fail('Only CSV or Excel (.csv, .xlsx, .xls) files are supported.');
+      setProgUploadFile(null);
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      fail('File is too large (max 10 MB).');
+      setProgUploadFile(null);
+      e.target.value = '';
+    }
+  };
+
+  const parseProgUpload = async () => {
+    if (!progUploadFile || parsingProg || importingProg) return;
+    setParsingProg(true);
+    setError('');
+    try {
+      const form = new FormData();
+      form.append('file', progUploadFile);
+      const res = await collegeAPI.parseProgrammingUpload(form);
+      const rows = (res.data.rows || []).filter((r) => r.title?.trim() || r.description?.trim() || r.error !== 'Blank row');
+      if (rows.length === 0) {
+        fail('No programming question rows found in this file.');
+        return;
+      }
+      setProgPreviewRows(rows);
+      flash(`${rows.length} row(s) extracted. Review and edit them, then click Import Questions. Nothing is saved yet.`);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not read this file. Please check the format and try again.');
+    } finally {
+      setParsingProg(false);
+    }
+  };
+
+  const importProgPreview = async () => {
+    if (importingProg || progPreviewRows.length === 0 || !currentAssessment) return;
+    const rows = progPreviewRows.map((r) => ({
+      title: String(r.title || '').trim(),
+      description: String(r.description || '').trim(),
+      input_format: String(r.input_format || '').trim(),
+      output_format: String(r.output_format || '').trim(),
+      constraints: String(r.constraints || '').trim() || null,
+      sample_input: String(r.sample_input || '').trim() || null,
+      sample_output: String(r.sample_output || '').trim() || null,
+      subject: String(r.subject || '').trim() || currentAssessment.subject || '',
+      difficulty: r.difficulty || 'Easy',
+      marks: 1,
+      test_cases: [],
+    }));
+    for (let i = 0; i < rows.length; i++) {
+      const problem = validateProg(rows[i], `Row ${progPreviewRows[i].row}`);
+      if (problem) {
+        setProgPreviewRows((prev) => prev.map((r, j) => (j === i ? { ...r, error: problem } : r)));
+        return fail(problem);
+      }
+    }
+    setImportingProg(true);
+    setError('');
+    let saved = 0;
+    try {
+      for (let i = 0; i < rows.length; i++) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await collegeAPI.createProgrammingQuestion({ ...rows[i], assessment_id: currentAssessment.id });
+          saved++;
+        } catch (err) {
+          fail(`Row ${progPreviewRows[i].row}: ${err?.response?.data?.error || 'could not be imported.'} ${saved} question(s) were imported before this error.`);
+          loadProgrammingQuestions(currentAssessment.id);
+          return;
+        }
+      }
+      flash(`${saved} programming question(s) imported successfully into "${currentAssessment.name}".`);
+      setProgPreviewRows([]);
+      setProgUploadFile(null);
+      loadProgrammingQuestions(currentAssessment.id);
+      loadAssessmentsList();
+    } finally {
+      setImportingProg(false);
+    }
+  };
+
+  const startEditProg = (q) => {
+    setEditingProg({
+      id: q.id, title: q.title || '', subject: q.subject || '', difficulty: q.difficulty || 'Easy',
+      description: q.description || '', input_format: q.input_format || '', output_format: q.output_format || '',
+      constraints: q.constraints || '', sample_input: q.sample_input || '', sample_output: q.sample_output || '',
+      marks: q.marks ?? 1,
+      test_cases: (q.test_cases && q.test_cases.length ? q.test_cases : [{ input: q.sample_input || '', output: q.sample_output || '' }]),
+    });
+    setError('');
+  };
+
+  const saveEditProg = async () => {
+    if (!editingProg || saving) return;
+    const problem = validateProg(editingProg, 'Question');
+    if (problem) return fail(problem);
+    setSaving(true);
+    try {
+      const { id, marks, ...payload } = editingProg;
+      await collegeAPI.updateProgrammingQuestion(id, {
+        ...payload,
+        test_cases: (payload.test_cases || []).filter((tc) => String(tc.input || '').trim() !== '' || String(tc.output || '').trim() !== ''),
+      });
+      flash('Programming question updated.');
+      setEditingProg(null);
+      loadProgrammingQuestions(currentAssessment.id);
+      loadAssessmentsList();
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not update the programming question.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeProgQuestion = async (q) => {
+    if (saving) return;
+    if (!window.confirm('Delete this programming question from the assessment?')) return;
+    try {
+      await collegeAPI.deleteProgrammingQuestion(q.id);
+      flash('Programming question deleted.');
+      if (editingProg?.id === q.id) setEditingProg(null);
+      loadProgrammingQuestions(currentAssessment.id);
+      loadAssessmentsList();
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not delete the programming question.');
+    }
+  };
+
   // ---------- Step 4: edit / delete / finish ----------
   const startEdit = (q) => {
     setEditing({
@@ -535,10 +766,11 @@ function CollegeAdminDashboard() {
 
   const finishAssessment = async () => {
     if (!currentAssessment || finishing) return;
-    if (assessmentQuestions.length === 0) {
+    const qCount = currentAssessment.question_type === 'programming' ? progQuestions.length : assessmentQuestions.length;
+    if (qCount === 0) {
       return fail('Add at least one question before submitting the assessment.');
     }
-    if (!window.confirm(`Submit "${currentAssessment.name}" with ${assessmentQuestions.length} question(s)? It will be published and become available to eligible students in this college.`)) return;
+    if (!window.confirm(`Submit "${currentAssessment.name}" with ${qCount} question(s)? It will be published and become available to eligible students in this college.`)) return;
     setFinishing(true);
     try {
       const res = await collegeAPI.updateAssessment(currentAssessment.id, { status: 'published' });
@@ -626,6 +858,98 @@ function CollegeAdminDashboard() {
       </div>
     </>
   );
+
+  const progFields = (obj, setObj, disabled) => (
+    <>
+      <div className="row g-2 mb-2">
+        <div className="col-md-6">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Title</label>
+          <input className="form-control" style={fld} value={obj.title} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, title: e.target.value })} placeholder="e.g. Sum of Two Numbers" />
+        </div>
+        <div className="col-md-3">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Subject</label>
+          <input className="form-control" style={fld} value={obj.subject} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, subject: e.target.value })} placeholder="e.g. Programming" />
+        </div>
+        <div className="col-md-3">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Difficulty Level</label>
+          <select className="form-control" style={fld} value={obj.difficulty || 'Easy'} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, difficulty: e.target.value })}>
+            {['Easy', 'Medium', 'Hard'].map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="mb-2">
+        <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Description</label>
+        <textarea className="form-control" style={fld} rows={3} value={obj.description} disabled={disabled}
+          onChange={(e) => setObj({ ...obj, description: e.target.value })} placeholder="Describe the coding problem" />
+      </div>
+      <div className="row g-2 mb-2">
+        <div className="col-md-6">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Input Format</label>
+          <textarea className="form-control" style={fld} rows={2} value={obj.input_format} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, input_format: e.target.value })} placeholder="e.g. Two integers separated by space" />
+        </div>
+        <div className="col-md-6">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Output Format</label>
+          <textarea className="form-control" style={fld} rows={2} value={obj.output_format} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, output_format: e.target.value })} placeholder="e.g. Sum of the two numbers" />
+        </div>
+        <div className="col-md-6">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Constraints</label>
+          <textarea className="form-control" style={fld} rows={2} value={obj.constraints || ''} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, constraints: e.target.value })} placeholder="e.g. 1 <= n <= 10^5" />
+        </div>
+        <div className="col-md-2">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Marks</label>
+          <input type="number" min="0.5" step="any" className="form-control" style={fld} value={obj.marks ?? 1} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, marks: e.target.value })} placeholder="1" />
+        </div>
+      </div>
+      <div className="row g-2 mb-2">
+        <div className="col-md-6">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Sample Input</label>
+          <textarea className="form-control font-monospace" style={fld} rows={2} value={obj.sample_input || ''} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, sample_input: e.target.value })} placeholder="Sample input" />
+        </div>
+        <div className="col-md-6">
+          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Sample Output</label>
+          <textarea className="form-control font-monospace" style={fld} rows={2} value={obj.sample_output || ''} disabled={disabled}
+            onChange={(e) => setObj({ ...obj, sample_output: e.target.value })} placeholder="Sample output" />
+        </div>
+      </div>
+      <div className="fw-semibold mb-1" style={{ fontSize: 12 }}>Test Cases</div>
+      {(obj.test_cases || []).map((tc, tci) => (
+        <div key={tci} className="row g-2 mb-2 align-items-start">
+          <div className="col-md-5">
+            <textarea className="form-control font-monospace" style={fld} rows={2} value={tc.input} disabled={disabled}
+              onChange={(e) => setObj({ ...obj, test_cases: obj.test_cases.map((x, j) => (j === tci ? { ...x, input: e.target.value } : x)) })}
+              placeholder={`Test ${tci + 1} input`} />
+          </div>
+          <div className="col-md-5">
+            <textarea className="form-control font-monospace" style={fld} rows={2} value={tc.output} disabled={disabled}
+              onChange={(e) => setObj({ ...obj, test_cases: obj.test_cases.map((x, j) => (j === tci ? { ...x, output: e.target.value } : x)) })}
+              placeholder={`Test ${tci + 1} output`} />
+          </div>
+          <div className="col-md-2">
+            <button type="button" className="btn btn-sm btn-outline-danger" style={{ borderRadius: 8 }} disabled={disabled}
+              title="Delete test case"
+              onClick={() => setObj({ ...obj, test_cases: obj.test_cases.filter((_, j) => j !== tci) })}>
+              <i className="bi bi-trash"></i>
+            </button>
+          </div>
+        </div>
+      ))}
+      <button type="button" className="btn btn-sm btn-outline-primary" style={{ borderRadius: 8, fontSize: 12 }} disabled={disabled}
+        onClick={() => setObj({ ...obj, test_cases: [...(obj.test_cases || []), { input: '', output: '' }] })}>
+        <i className="bi bi-plus-lg me-1"></i>Add Test Case
+      </button>
+    </>
+  );
+
+  const isProgramming = currentAssessment?.question_type === 'programming';
+  const currentQCount = isProgramming ? progQuestions.length : assessmentQuestions.length;
 
   return (
     <div style={{ background: '#f0f2f5', minHeight: '100vh' }}>
@@ -715,6 +1039,16 @@ function CollegeAdminDashboard() {
                   <div className="col-md-2">
                     <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Section (blank = all)</label>
                     {inp(assessmentForm, 'section', setAssessmentForm, { placeholder: 'e.g. A' })}
+                  </div>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Question Type *</label>
+                    <select className="form-control" style={fld} value={assessmentForm.question_type || 'mcq'}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, question_type: e.target.value })}>
+                      <option value="mcq">MCQ</option>
+                      <option value="programming">Programming</option>
+                    </select>
                   </div>
                 </div>
                 <div className="row g-2 mb-3">
@@ -833,7 +1167,8 @@ function CollegeAdminDashboard() {
                     <div className="text-muted" style={{ fontSize: 13 }}>{currentAssessment.subject}</div>
                   </div>
                   <span className="badge bg-secondary" style={{ fontSize: 12 }}>{currentAssessment.status === 'draft' ? 'Draft — finish to publish' : 'Published'}</span>
-                  <span className="badge bg-primary" style={{ fontSize: 12 }}>{assessmentQuestions.length} question(s) added</span>
+                  <span className="badge" style={{ background: '#e0e7ff', color: '#3730a3', fontSize: 12 }}>{isProgramming ? 'Programming' : 'MCQ'}</span>
+                  <span className="badge bg-primary" style={{ fontSize: 12 }}>{currentQCount} question(s) added</span>
                 </div>
               </div>
             ) : (
@@ -879,7 +1214,27 @@ function CollegeAdminDashboard() {
                       </button>
                     </div>
 
-                    {qbMode === 'upload' && (
+                    {qbMode === 'upload' && isProgramming && (
+                      <div className="p-3 mb-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e5e7eb' }}>
+                        <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
+                          <input type="file" accept=".csv,.xlsx,.xls" disabled={parsingProg || importingProg}
+                            onChange={onProgFileChosen} style={{ fontSize: 13 }} />
+                          <button type="button" className="btn btn-primary btn-sm" style={{ borderRadius: 10, fontSize: 13 }}
+                            disabled={!progUploadFile || parsingProg || importingProg} onClick={parseProgUpload}>
+                            {parsingProg
+                              ? <span><span className="spinner-border spinner-border-sm me-2"></span>Reading file…</span>
+                              : <span><i className="bi bi-upload me-1"></i>Upload CSV / Excel File</span>}
+                          </button>
+                        </div>
+                        {progUploadFile && <div className="text-muted mb-1" style={{ fontSize: 12.5 }}>Selected: {progUploadFile.name}</div>}
+                        <p className="text-muted mb-0" style={{ fontSize: 12.5 }}>
+                          Columns: Title | Subject | Difficulty | Description | Input Format | Output Format | Constraints | Sample Input | Sample Output.
+                          The sample pair becomes the test case. The file is only previewed first — nothing is saved until you click Import Questions.
+                        </p>
+                      </div>
+                    )}
+
+                    {qbMode === 'upload' && !isProgramming && (
                       <div className="p-3 mb-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e5e7eb' }}>
                         <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
                           <input type="file" accept=".csv,.xlsx,.xls" disabled={parsing || importing}
@@ -912,7 +1267,7 @@ function CollegeAdminDashboard() {
                           onChange={(e) => setCountInput(e.target.value)} />
                       </div>
                       <button type="button" className="btn btn-sm px-4" style={{ borderRadius: 10, fontSize: 13.5, fontWeight: 600, color: '#fff', border: 'none', background: 'linear-gradient(135deg, #4F46E5, #7C3AED)' }}
-                        disabled={saving} onClick={generateForms}>
+                        disabled={saving} onClick={isProgramming ? generateProgForms : generateForms}>
                         <i className="bi bi-ui-plus-square me-1"></i>Generate Questions
                       </button>
                     </div>
@@ -924,7 +1279,71 @@ function CollegeAdminDashboard() {
                   </div>
                 </div>
 
-                {qbMode === 'upload' && previewRows.length > 0 && (
+                {qbMode === 'upload' && isProgramming && progPreviewRows.length > 0 && (
+                  <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
+                    <div className="card-body p-4">
+                      <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
+                        <h5 className="fw-bold mb-0" style={{ fontSize: 15 }}>
+                          <i className="bi bi-eye me-2" style={{ color: '#4F46E5' }}></i>Preview — {progPreviewRows.length} question(s)
+                        </h5>
+                        <span className="text-muted" style={{ fontSize: 12.5 }}>Review and edit below. Nothing is saved until you click Import Questions.</span>
+                      </div>
+                      <div className="table-responsive">
+                        <table className="table table-bordered align-middle" style={{ fontSize: 12.5 }}>
+                          <thead>
+                            <tr>
+                              <th style={{ minWidth: 44 }}>Row</th>
+                              <th style={{ minWidth: 160 }}>Title</th>
+                              <th style={{ minWidth: 220 }}>Description</th>
+                              <th style={{ minWidth: 110 }}>Sample Input</th>
+                              <th style={{ minWidth: 110 }}>Sample Output</th>
+                              <th style={{ minWidth: 150 }}>Error</th>
+                              <th style={{ minWidth: 44 }}></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {progPreviewRows.map((r, i) => (
+                              <tr key={`${r.row}-${i}`}>
+                                <td className="fw-bold">{r.row}</td>
+                                <td><input className="form-control form-control-sm" style={fld} value={r.title} disabled={importingProg}
+                                  onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} /></td>
+                                <td><textarea className="form-control form-control-sm" style={fld} rows={2} value={r.description} disabled={importingProg}
+                                  onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} /></td>
+                                <td><textarea className="form-control form-control-sm font-monospace" style={fld} rows={2} value={r.sample_input} disabled={importingProg}
+                                  onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, sample_input: e.target.value } : x)))} /></td>
+                                <td><textarea className="form-control form-control-sm font-monospace" style={fld} rows={2} value={r.sample_output} disabled={importingProg}
+                                  onChange={(e) => setProgPreviewRows((prev) => prev.map((x, j) => (j === i ? { ...x, sample_output: e.target.value } : x)))} /></td>
+                                <td>{r.error ? <span className="text-danger fw-semibold">{r.error}</span> : <span className="text-success">OK</span>}</td>
+                                <td>
+                                  <button type="button" className="btn btn-sm btn-outline-danger" style={{ borderRadius: 8 }}
+                                    disabled={importingProg} title="Remove row"
+                                    onClick={() => setProgPreviewRows((prev) => prev.filter((_, j) => j !== i))}>
+                                    <i className="bi bi-trash"></i>
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="d-flex gap-2 flex-wrap mt-3">
+                        <button type="button" className="btn btn-success px-4 py-2" disabled={importingProg} onClick={importProgPreview}
+                          style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
+                          {importingProg
+                            ? <span><span className="spinner-border spinner-border-sm me-2"></span>Importing…</span>
+                            : <span><i className="bi bi-download me-2"></i>Import Questions</span>}
+                        </button>
+                        <button type="button" className="btn btn-outline-secondary px-3 py-2" disabled={importingProg}
+                          style={{ borderRadius: 10, fontSize: 13 }}
+                          onClick={() => { setProgPreviewRows([]); setProgUploadFile(null); }}>
+                          Cancel Upload
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {qbMode === 'upload' && !isProgramming && previewRows.length > 0 && (
                   <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
                     <div className="card-body p-4">
                       <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
@@ -1006,7 +1425,32 @@ function CollegeAdminDashboard() {
                   </div>
                 )}
 
-                {qbMode === 'manual' && forms.map((f, idx) => (
+                {qbMode === 'manual' && isProgramming && progForms.map((f, idx) => (
+                  <div key={idx} className="card mb-3" style={{ borderRadius: 16, border: 'none' }}>
+                    <div className="card-body p-4">
+                      <div className="d-flex align-items-center mb-3">
+                        <span className="badge bg-primary fw-bold" style={{ fontSize: 12.5 }}>Question {idx + 1}</span>
+                        <button type="button" className="btn btn-sm btn-outline-danger ms-auto" style={{ borderRadius: 8, fontSize: 12 }}
+                          disabled={saving} title="Delete this question form"
+                          onClick={() => setProgForms((prev) => prev.filter((_, i) => i !== idx))}>
+                          <i className="bi bi-trash me-1"></i>Delete
+                        </button>
+                      </div>
+                      {progFields(f, (next) => setProgForms((prev) => prev.map((x, i) => (i === idx ? next : x))), saving)}
+                    </div>
+                  </div>
+                ))}
+
+                {qbMode === 'manual' && isProgramming && progForms.length > 0 && (
+                  <button type="button" className="btn btn-success px-4 py-2 mb-4" disabled={saving} onClick={saveProgAll}
+                    style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
+                    {saving
+                      ? <span><span className="spinner-border spinner-border-sm me-2"></span>Saving questions…</span>
+                      : <span><i className="bi bi-check2-circle me-2"></i>Add Questions</span>}
+                  </button>
+                )}
+
+                {qbMode === 'manual' && !isProgramming && forms.map((f, idx) => (
                   <div key={idx} className="card mb-3" style={{ borderRadius: 16, border: 'none' }}>
                     <div className="card-body p-4">
                       <div className="d-flex align-items-center mb-3">
@@ -1022,7 +1466,7 @@ function CollegeAdminDashboard() {
                   </div>
                 ))}
 
-                {qbMode === 'manual' && forms.length > 0 && (
+                {qbMode === 'manual' && !isProgramming && forms.length > 0 && (
                   <button type="button" className="btn btn-success px-4 py-2 mb-4" disabled={saving} onClick={saveAll}
                     style={{ borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
                     {saving
@@ -1036,11 +1480,48 @@ function CollegeAdminDashboard() {
                     <h5 className="fw-bold mb-1" style={{ fontSize: 15 }}>
                       <i className="bi bi-collection me-2" style={{ color: '#4F46E5' }}></i>
                       Questions in this Assessment
-                      <span className="badge bg-primary ms-2">{assessmentQuestions.length}</span>
+                      <span className="badge bg-primary ms-2">{currentQCount}</span>
                     </h5>
-                    <p className="text-muted mb-3" style={{ fontSize: 12.5 }}>Total questions: {assessmentQuestions.length}</p>
+                    <p className="text-muted mb-3" style={{ fontSize: 12.5 }}>Total questions: {currentQCount}</p>
 
-                    {editing && (
+                    {isProgramming && editingProg && (
+                      <div className="p-3 mb-3 rounded-3" style={{ background: '#eef2ff', border: '1px solid #c7d2fe' }}>
+                        <div className="fw-bold mb-2" style={{ fontSize: 13.5 }}>Edit Programming Question</div>
+                        {progFields(editingProg, setEditingProg, saving)}
+                        <div className="d-flex gap-2 mt-3">
+                          <button type="button" className="btn btn-primary btn-sm" style={{ borderRadius: 8, fontSize: 12.5 }}
+                            disabled={saving} onClick={saveEditProg}>Save Changes</button>
+                          <button type="button" className="btn btn-outline-secondary btn-sm" style={{ borderRadius: 8, fontSize: 12.5 }}
+                            disabled={saving} onClick={() => setEditingProg(null)}>Cancel</button>
+                        </div>
+                      </div>
+                    )}
+
+                    {isProgramming && progQuestions.map((q, i) => (
+                      <div key={q.id} className="py-3" style={{ borderBottom: '1px solid #f3f4f6' }}>
+                        <div className="d-flex gap-2 align-items-start flex-wrap">
+                          <span className="badge bg-primary" style={{ fontSize: 11 }}>Q{i + 1}</span>
+                          <span className="badge" style={{ background: '#e0e7ff', color: '#4F46E5', fontSize: 11 }}>Programming</span>
+                          {q.difficulty && <span className="badge bg-light text-dark" style={{ fontSize: 11 }}>{q.difficulty}</span>}
+                          <span className="badge bg-light text-dark" style={{ fontSize: 11 }}>{q.subject || '—'}</span>
+                          <span className="ms-auto d-flex gap-1">
+                            <button type="button" className="btn btn-sm btn-outline-primary" style={{ borderRadius: 8, fontSize: 12 }}
+                              disabled={saving} onClick={() => startEditProg(q)}><i className="bi bi-pencil me-1"></i>Edit</button>
+                            <button type="button" className="btn btn-sm btn-outline-danger" style={{ borderRadius: 8, fontSize: 12 }}
+                              disabled={saving} onClick={() => removeProgQuestion(q)}><i className="bi bi-trash me-1"></i>Delete</button>
+                          </span>
+                        </div>
+                        <div className="fw-semibold mt-1" style={{ fontSize: 13.5 }}>{q.title}</div>
+                        <div className="text-muted" style={{ fontSize: 12.5, whiteSpace: 'pre-wrap' }}>{q.description}</div>
+                        {q.sample_input && <div className="mt-1" style={{ fontSize: 12 }}>Sample Input: <span className="font-monospace">{q.sample_input}</span></div>}
+                        {q.sample_output && <div style={{ fontSize: 12 }}>Sample Output: <span className="font-monospace">{q.sample_output}</span></div>}
+                      </div>
+                    ))}
+                    {isProgramming && progQuestions.length === 0 && (
+                      <p className="text-muted mb-0" style={{ fontSize: 13 }}>No programming questions added yet — generate forms above and click Add Questions.</p>
+                    )}
+
+                    {!isProgramming && editing && (
                       <div className="p-3 mb-3 rounded-3" style={{ background: '#eef2ff', border: '1px solid #c7d2fe' }}>
                         <div className="fw-bold mb-2" style={{ fontSize: 13.5 }}>Edit Question</div>
                         {questionFields(editing, setEditing, saving)}
@@ -1053,7 +1534,7 @@ function CollegeAdminDashboard() {
                       </div>
                     )}
 
-                    {assessmentQuestions.map((q, i) => (
+                    {!isProgramming && assessmentQuestions.map((q, i) => (
                       <div key={q.id} className="py-3" style={{ borderBottom: '1px solid #f3f4f6' }}>
                         <div className="d-flex gap-2 align-items-start flex-wrap">
                           <span className="badge bg-primary" style={{ fontSize: 11 }}>Q{i + 1}</span>
@@ -1074,7 +1555,7 @@ function CollegeAdminDashboard() {
                         <div style={{ fontSize: 12, color: '#047857' }}>Correct: {q.correct_option}</div>
                       </div>
                     ))}
-                    {assessmentQuestions.length === 0 && (
+                    {!isProgramming && assessmentQuestions.length === 0 && (
                       <p className="text-muted mb-0" style={{ fontSize: 13 }}>No questions added yet — generate forms above and click Add Questions.</p>
                     )}
                   </div>

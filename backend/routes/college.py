@@ -520,6 +520,8 @@ def create_question():
         assessment = None
     if not assessment or assessment.college_id != college_id:
         return _error('Selected assessment not found in this college', 404)
+    if (assessment.question_type or 'mcq') != 'mcq':
+        return _error('This assessment is a Programming assessment — use the Programming Question Bank', 400)
     question = CollegeQuestion(
         college_id=college_id, created_by=admin.id, qtype=qtype,
         subject=(data.get('subject') or '').strip(),
@@ -657,6 +659,7 @@ def _parse_uploaded_questions(upload):
     for idx, row in enumerate(rows, start=2):
         entry = {field: pick(row, keys) for field, keys in _QUESTION_ALIASES.items()}
         entry['row'] = idx
+        entry['_raw'] = row
         normalized.append(entry)
     return normalized, None
 
@@ -817,6 +820,11 @@ def list_programming_questions():
     if scope:
         q = q.filter_by(college_id=scope)
     rows = q.order_by(CollegeProgrammingQuestion.id.desc()).all()
+    assessment_filter = request.args.get('assessment_id', type=int)
+    if assessment_filter:
+        linked_ids = {r[0] for r in db.session.query(CollegeAssessmentQuestion.question_id).filter_by(
+            assessment_id=assessment_filter, kind='programming').all()}
+        rows = [r for r in rows if r.id in linked_ids]
     for param, attr in (('subject', 'subject'), ('topic', 'topic'), ('difficulty', 'difficulty')):
         val = request.args.get(param)
         if val:
@@ -869,10 +877,83 @@ def create_programming_question():
     college_id = _scope_college_id(admin, role, data.get('college_id'))
     if not college_id:
         return _error('college_id is required')
+    # Required for Question Bank workflow: link to a Programming assessment.
+    if not data.get('assessment_id'):
+        return _error('assessment_id is required — create an assessment first to add questions', 400)
+    try:
+        assessment = CollegeAssessment.query.get(int(data['assessment_id']))
+    except (TypeError, ValueError):
+        assessment = None
+    if not assessment or assessment.college_id != college_id:
+        return _error('Selected assessment not found in this college', 404)
+    if (assessment.question_type or 'mcq') != 'programming':
+        return _error('This assessment is an MCQ assessment — use the MCQ Question Bank', 400)
     question = CollegeProgrammingQuestion(college_id=college_id, created_by=admin.id, **fields)
     db.session.add(question)
+    db.session.flush()
+    _link_question_to_assessment(question, assessment, data.get('marks', 1), kind='programming')
     db.session.commit()
     return jsonify(question.to_dict()), 201
+
+
+@college_bp.route('/programming-questions/parse-upload', methods=['POST'])
+def parse_programming_preview():
+    """Parse CSV/Excel coding questions for preview. Saves nothing.
+
+    Columns (case-insensitive): Title, Subject, Difficulty, Description,
+    Input Format, Output Format, Constraints, Sample Input, Sample Output.
+    The sample pair becomes the single test case on import.
+    """
+    admin, role, err = _require_admin()
+    if err:
+        return err
+    rows, problem = _parse_uploaded_questions(request.files.get('file'))
+    if problem:
+        return _error(problem)
+    if not rows:
+        return _error('No question rows found in this file')
+    out = []
+    for entry in rows:
+        item = {
+            'row': entry['row'],
+            'title': entry.get('title', ''),
+            'subject': entry.get('subject', ''),
+            'difficulty': entry.get('difficulty', '') or 'Easy',
+            'description': '',
+            'input_format': '',
+            'output_format': '',
+            'constraints': '',
+            'sample_input': '',
+            'sample_output': '',
+        }
+        # _parse_uploaded_questions normalizes MCQ aliases; programming
+        # columns outside that set are re-read from the raw row keys.
+        raw = entry.get('_raw') or {}
+        lowered = {str(k).strip().lower(): v for k, v in raw.items() if k is not None}
+        def pick2(keys, fallback=''):
+            for k in keys:
+                if k in lowered and lowered[k] not in (None, ''):
+                    return str(lowered[k]).strip()
+            return fallback
+        item['title'] = pick2(('title', 'question', 'question_text', 'name'), item['title'])
+        item['description'] = pick2(('description', 'question', 'question_text', 'problem'), '')
+        item['input_format'] = pick2(('input_format', 'input format', 'input'), '')
+        item['output_format'] = pick2(('output_format', 'output format', 'output'), '')
+        item['constraints'] = pick2(('constraints', 'constraint'), '')
+        item['sample_input'] = pick2(('sample_input', 'sample input', 'example input'), '')
+        item['sample_output'] = pick2(('sample_output', 'sample output', 'example output'), '')
+        item['subject'] = pick2(('subject',), item['subject'])
+        d = item['difficulty'].strip()
+        item['difficulty'] = d if d in DIFFICULTIES else 'Easy'
+        item['error'] = None
+        if not item['title'].strip():
+            item['error'] = 'Title is required'
+        elif not item['description'].strip():
+            item['error'] = 'Description is required'
+        elif not item['sample_input'].strip() and not item['sample_output'].strip():
+            item['error'] = 'Sample Input/Output required (used as test case)'
+        out.append(item)
+    return jsonify({'rows': out, 'total_rows': len(out)}), 200
 
 
 @college_bp.route('/programming-questions/<int:question_id>', methods=['PUT'])
@@ -943,14 +1024,14 @@ def _recompute_total(assessment):
     return assessment.total_marks
 
 
-def _link_question_to_assessment(question, assessment, marks=1):
+def _link_question_to_assessment(question, assessment, marks=1, kind='mcq'):
     existing = CollegeAssessmentQuestion.query.filter_by(
-        assessment_id=assessment.id, kind='mcq', question_id=question.id).first()
+        assessment_id=assessment.id, kind=kind, question_id=question.id).first()
     if existing:
         existing.marks = float(marks or 1)
     else:
         db.session.add(CollegeAssessmentQuestion(
-            assessment_id=assessment.id, kind='mcq', question_id=question.id,
+            assessment_id=assessment.id, kind=kind, question_id=question.id,
             marks=float(marks or 1)))
     _recompute_total(assessment)
     # Visibility fix: once questions are saved into a draft assessment it
@@ -1046,11 +1127,17 @@ def create_assessment():
     status = str(data.get('status') or 'published').strip().lower()
     if status not in ('draft', 'published'):
         return _error("status must be 'published' or 'draft'")
+    question_type = str(data.get('question_type') or 'mcq').strip().lower()
+    if question_type not in ('mcq', 'programming'):
+        return _error("question_type must be 'mcq' or 'programming'")
+    if any(i['kind'] != question_type for i in items):
+        return _error('All questions in the assessment must match its Question Type')
     student_ids, problem = _validate_student_assignment(college_id, data.get('student_ids'))
     if problem:
         return _error(problem)
     assessment = CollegeAssessment(
         college_id=college_id, created_by=admin.id, name=name,
+        question_type=question_type,
         subject=(data.get('subject') or '').strip(),
         department=(data.get('department') or '').strip(),
         year=str(data.get('year') or '').strip(),
@@ -1098,6 +1185,14 @@ def update_assessment(assessment_id):
     for field in ('name', 'subject', 'department', 'year', 'section'):
         if field in data:
             setattr(assessment, field, str(data[field] or '').strip())
+    if 'question_type' in data:
+        new_type = str(data['question_type'] or '').strip().lower()
+        if new_type not in ('mcq', 'programming'):
+            return _error("question_type must be 'mcq' or 'programming'")
+        existing_kinds = {i.kind for i in _assessment_items(assessment)}
+        if existing_kinds and new_type not in existing_kinds:
+            return _error('Cannot change Question Type: assessment already contains questions of the other type')
+        assessment.question_type = new_type
     if 'duration_minutes' in data:
         try:
             assessment.duration_minutes = max(1, int(data['duration_minutes']))
@@ -1128,6 +1223,8 @@ def update_assessment(assessment_id):
         items, total, problem = _validate_assessment_questions(assessment.college_id, data['questions'])
         if problem:
             return _error(problem)
+        if any(i['kind'] != (assessment.question_type or 'mcq') for i in items):
+            return _error('All questions in the assessment must match its Question Type')
         CollegeAssessmentQuestion.query.filter_by(assessment_id=assessment.id).delete(synchronize_session=False)
         for item in items:
             db.session.add(CollegeAssessmentQuestion(assessment_id=assessment.id, **item))
