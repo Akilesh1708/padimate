@@ -5,6 +5,11 @@ this application server: submissions are sent to an external sandboxed
 executor (Judge0 CE by default, configurable via CODEARENA_EXECUTOR_URL).
 """
 import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
 
 import jwt
@@ -257,8 +262,33 @@ def normalize_output(text):
     return '\n'.join(line.rstrip() for line in lines).strip()
 
 
-def execute_code(language, code, stdin):
-    """Run code in the external sandbox. Returns a result dict (never local)."""
+# Piston fallback mapping (public Piston instances). Versions match the
+# runtimes published at piston2.emkc.org / emkc.org at integration time.
+PISTON_LANGUAGES = {
+    'python': ('python', '3.10.0'),
+    'java': ('java', '15.0.2'),
+    'javascript': ('javascript', '18.15.0'),
+    'typescript': ('typescript', '5.0.3'),
+    'c': ('c', '10.2.0'),
+    'cpp': ('c++', '10.2.0'),
+    'go': ('go', '1.16.2'),
+    'rust': ('rust', '1.68.2'),
+    'csharp': ('csharp', '6.12.0'),
+    'ruby': ('ruby', '3.0.1'),
+    'php': ('php', '8.2.3'),
+    'kotlin': ('kotlin', '1.8.20'),
+    'swift': ('swift', '5.3.3'),
+    'scala': ('scala', '3.2.2'),
+    'dart': ('dart', '2.19.6'),
+    'elixir': ('elixir', '1.11.3'),
+}
+PISTON_BASES = [
+    os.getenv('PISTON_EXECUTOR_URL', 'https://piston2.emkc.org/api/v2/piston'),
+    'https://emkc.org/api/v2/piston',
+]
+
+
+def _execute_judge0(language, code, stdin):
     info = LANGUAGES[language]
     payload = {
         'source_code': code,
@@ -302,6 +332,149 @@ def execute_code(language, code, stdin):
         'time': data.get('time'),
         'memory': data.get('memory'),
     }
+
+
+def _execute_piston(language, code, stdin):
+    piston_lang, version = PISTON_LANGUAGES[language]
+    payload = {
+        'language': piston_lang,
+        'version': version,
+        'files': [{'content': code}],
+        'stdin': stdin or '',
+    }
+    last_err = None
+    for base in PISTON_BASES:
+        try:
+            resp = requests.post(f'{base}/execute', json=payload, timeout=40)
+        except requests.exceptions.RequestException as exc:
+            last_err = exc
+            continue
+        if resp.status_code != 200:
+            last_err = RuntimeError(f'Piston HTTP {resp.status_code}')
+            continue
+        data = resp.json()
+        compile_part = data.get('compile') or {}
+        run_part = data.get('run') or {}
+        compile_output = ''
+        if compile_part.get('code') not in (0, None):
+            compile_output = compile_part.get('stderr') or compile_part.get('stdout') or ''
+        stdout = run_part.get('stdout')
+        if stdout is None:
+            stdout = run_part.get('output') or ''
+        stderr = run_part.get('stderr') or ''
+        if compile_output:
+            kind = 'compile_error'
+        elif run_part.get('code') not in (0, None) or run_part.get('signal'):
+            kind = 'runtime_error'
+        else:
+            kind = 'success'
+        return {
+            'status': kind,
+            'judge_status': kind,
+            'stdout': stdout,
+            'stderr': stderr,
+            'compile_output': compile_output,
+            'exit_code': run_part.get('code'),
+            'time': run_part.get('time') or 0,
+            'memory': None,
+        }
+    raise RuntimeError(f'Piston execution failed: {last_err}')
+
+
+def _execute_local_dev(language, code, stdin):
+    """Dev-only subprocess executor (LOCAL_EXECUTOR=1). NEVER enable in
+    production: it runs student code on this host without a sandbox.
+    Production uses Judge0/Piston above."""
+    runners = {
+        'python': ([sys.executable, 'main.py'], 'main.py'),
+        'javascript': (['node', 'main.js'], 'main.js'),
+        'typescript': (['node', 'main.js'], 'main.ts'),
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        compile_output = ''
+        if language in runners:
+            if language == 'typescript':
+                raise RuntimeError('TypeScript requires the remote executor locally')
+            cmd, filename = runners[language]
+            path = os.path.join(tmp, filename)
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(code)
+        elif language == 'java':
+            m = re.search(r'\bclass\s+(\w+)', code)
+            cls = m.group(1) if m else 'Main'
+            path = os.path.join(tmp, f'{cls}.java')
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(code)
+            comp = subprocess.run(['javac', path], capture_output=True, text=True, timeout=15, cwd=tmp)
+            compile_output = (comp.stderr or comp.stdout or '') if comp.returncode != 0 else ''
+            if compile_output:
+                return {'status': 'compile_error', 'judge_status': 'compile_error', 'stdout': '',
+                        'stderr': '', 'compile_output': compile_output[:5000],
+                        'exit_code': comp.returncode, 'time': 0, 'memory': None}
+            cmd = ['java', '-cp', tmp, cls]
+        elif language in ('c', 'cpp'):
+            compiler = shutil.which('gcc' if language == 'c' else 'g++')
+            if not compiler:
+                raise RuntimeError(f'No local compiler for {language}')
+            ext = 'c' if language == 'c' else 'cpp'
+            src = os.path.join(tmp, f'main.{ext}')
+            exe = os.path.join(tmp, 'prog.exe' if os.name == 'nt' else 'prog')
+            with open(src, 'w', encoding='utf-8') as fh:
+                fh.write(code)
+            comp = subprocess.run([compiler, src, '-o', exe], capture_output=True, text=True, timeout=20, cwd=tmp)
+            compile_output = (comp.stderr or comp.stdout or '') if comp.returncode != 0 else ''
+            if compile_output:
+                return {'status': 'compile_error', 'judge_status': 'compile_error', 'stdout': '',
+                        'stderr': '', 'compile_output': compile_output[:5000],
+                        'exit_code': comp.returncode, 'time': 0, 'memory': None}
+            cmd = [exe]
+        else:
+            raise RuntimeError(f'Local dev executor does not support {language}')
+        # Minimal env allowlist: enough for node/java/python to start on
+        # Windows/unix, but app secrets (DATABASE_URL, API keys) never leak
+        # into student code.
+        safe_env = {k: os.environ[k] for k in (
+            'PATH', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
+            'SystemRoot', 'windir', 'APPDATA', 'LOCALAPPDATA',
+            'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE') if k in os.environ}
+        try:
+            proc = subprocess.run(cmd, input=stdin or '', capture_output=True, text=True,
+                                  timeout=5, cwd=tmp, env=safe_env)
+            kind = 'success' if proc.returncode == 0 else 'runtime_error'
+            return {'status': kind, 'judge_status': kind,
+                    'stdout': (proc.stdout or '')[:100000], 'stderr': (proc.stderr or '')[:100000],
+                    'compile_output': compile_output[:5000], 'exit_code': proc.returncode,
+                    'time': 0, 'memory': None}
+        except subprocess.TimeoutExpired:
+            return {'status': 'runtime_error', 'judge_status': 'timeout', 'stdout': '',
+                    'stderr': 'Execution timed out after 5 seconds', 'compile_output': '',
+                    'exit_code': None, 'time': 5, 'memory': None}
+
+
+def execute_code(language, code, stdin):
+    """Run code in an external sandbox. Returns a result dict.
+
+    Chain: Judge0 (primary) -> Piston (fallback) -> local subprocess
+    (dev only, LOCAL_EXECUTOR=1). Raises RuntimeError if every executor
+    is unavailable; callers turn that into an execution-error result,
+    so grading never fabricates a pass.
+    """
+    errors = []
+    try:
+        return _execute_judge0(language, code, stdin)
+    except Exception as exc:
+        errors.append(f'judge0: {str(exc)[:150]}')
+    if language in PISTON_LANGUAGES:
+        try:
+            return _execute_piston(language, code, stdin)
+        except Exception as exc:
+            errors.append(f'piston: {str(exc)[:150]}')
+    if os.getenv('LOCAL_EXECUTOR') == '1':
+        try:
+            return _execute_local_dev(language, code, stdin)
+        except Exception as exc:
+            errors.append(f'local: {str(exc)[:150]}')
+    raise RuntimeError('All executors failed: ' + ' | '.join(errors))
 
 
 @codearena_bp.route('/problems', methods=['GET'])
