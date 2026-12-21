@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { collegeAPI } from '../../services/api';
 import { getApiError, LoadingSpinner } from '../studyverse/StudyVersePage';
+import CodeEditor from './CodeEditor';
 
 const CODE_LANGS = [
   { id: 'python', label: 'Python' },
@@ -218,10 +219,12 @@ function CollegeStudentAssessments() {
           onChange={(e) => setCodes((p) => ({ ...p, [String(q.id)]: { ...p[String(q.id)], language: e.target.value } }))}>
           {CODE_LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
         </select>
-        <textarea className="form-control font-monospace" rows={8} disabled={readOnly}
+        <CodeEditor
           value={codes[String(q.id)]?.code || ''}
-          onChange={(e) => setCodes((p) => ({ ...p, [String(q.id)]: { ...(p[String(q.id)] || { language: 'python' }), code: e.target.value } }))}
-          placeholder="Write your code here..." style={{ fontSize: 13 }} />
+          language={codes[String(q.id)]?.language || 'python'}
+          disabled={readOnly}
+          placeholder="Write your code here..."
+          onChange={(code) => setCodes((p) => ({ ...p, [String(q.id)]: { ...(p[String(q.id)] || { language: 'python' }), code } }))} />
       </>
     );
   };

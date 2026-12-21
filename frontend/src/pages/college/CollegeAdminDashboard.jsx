@@ -886,21 +886,6 @@ function CollegeAdminDashboard() {
           onChange={(e) => setObj({ ...obj, description: e.target.value })} placeholder="Describe the coding problem" />
       </div>
       <div className="row g-2 mb-2">
-        <div className="col-md-6">
-          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Input Format</label>
-          <textarea className="form-control" style={fld} rows={2} value={obj.input_format} disabled={disabled}
-            onChange={(e) => setObj({ ...obj, input_format: e.target.value })} placeholder="e.g. Two integers separated by space" />
-        </div>
-        <div className="col-md-6">
-          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Output Format</label>
-          <textarea className="form-control" style={fld} rows={2} value={obj.output_format} disabled={disabled}
-            onChange={(e) => setObj({ ...obj, output_format: e.target.value })} placeholder="e.g. Sum of the two numbers" />
-        </div>
-        <div className="col-md-6">
-          <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Constraints</label>
-          <textarea className="form-control" style={fld} rows={2} value={obj.constraints || ''} disabled={disabled}
-            onChange={(e) => setObj({ ...obj, constraints: e.target.value })} placeholder="e.g. 1 <= n <= 10^5" />
-        </div>
         <div className="col-md-2">
           <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Marks</label>
           <input type="number" min="0.5" step="any" className="form-control" style={fld} value={obj.marks ?? 1} disabled={disabled}
