@@ -2,13 +2,25 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { collegeAPI } from '../../services/api';
 import { getApiError, LoadingSpinner } from '../studyverse/StudyVersePage';
 import CodeEditor from './CodeEditor';
+import ProgTestPanel from './ProgTestPanel';
 
 const CODE_LANGS = [
-  { id: 'python', label: 'Python' },
-  { id: 'java', label: 'Java' },
-  { id: 'javascript', label: 'JavaScript' },
-  { id: 'c', label: 'C' },
   { id: 'cpp', label: 'C++' },
+  { id: 'java', label: 'Java' },
+  { id: 'python', label: 'Python' },
+  { id: 'javascript', label: 'JavaScript' },
+  { id: 'typescript', label: 'TypeScript' },
+  { id: 'csharp', label: 'C#' },
+  { id: 'c', label: 'C' },
+  { id: 'go', label: 'Go' },
+  { id: 'kotlin', label: 'Kotlin' },
+  { id: 'swift', label: 'Swift' },
+  { id: 'rust', label: 'Rust' },
+  { id: 'ruby', label: 'Ruby' },
+  { id: 'php', label: 'PHP' },
+  { id: 'dart', label: 'Dart' },
+  { id: 'scala', label: 'Scala' },
+  { id: 'elixir', label: 'Elixir' },
 ];
 
 function fmtClock(totalSecs) {
@@ -214,17 +226,20 @@ function CollegeStudentAssessments() {
           <><div className="small fw-bold text-muted">Sample Output</div><pre className="ca-sample-pre">{q.sample_output}</pre></>
         )}
         <label className="form-label fw-semibold mt-2" style={{ fontSize: 12 }}>Your Solution</label>
-        <select className="form-select form-select-sm mb-2" style={{ width: 180, fontSize: 13 }} disabled={readOnly}
-          value={codes[String(q.id)]?.language || 'python'}
-          onChange={(e) => setCodes((p) => ({ ...p, [String(q.id)]: { ...p[String(q.id)], language: e.target.value } }))}>
-          {CODE_LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-        </select>
         <CodeEditor
           value={codes[String(q.id)]?.code || ''}
-          language={codes[String(q.id)]?.language || 'python'}
+          language={codes[String(q.id)]?.language || q.language || 'python'}
           disabled={readOnly}
           placeholder="Write your code here..."
-          onChange={(code) => setCodes((p) => ({ ...p, [String(q.id)]: { ...(p[String(q.id)] || { language: 'python' }), code } }))} />
+          languages={CODE_LANGS}
+          onLanguageChange={(lang) => setCodes((p) => ({ ...p, [String(q.id)]: { ...p[String(q.id)], language: lang } }))}
+          onChange={(code) => setCodes((p) => ({ ...p, [String(q.id)]: { ...(p[String(q.id)] || { language: q.language || 'python' }), code } }))} />
+        <ProgTestPanel key={q.id} assessmentId={taking?.id} questionId={q.id}
+          publicCases={q.public_test_cases || []}
+          language={codes[String(q.id)]?.language || q.language || 'python'}
+          code={codes[String(q.id)]?.code || ''}
+          readOnly={readOnly}
+          reviewEntry={taking?.code_answers?.[String(q.id)] || null} />
       </>
     );
   };

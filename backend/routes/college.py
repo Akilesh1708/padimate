@@ -22,7 +22,7 @@ from models import (db, Student, Admin, College, CollegeQuestion,
                     CollegeAssessmentQuestion, CollegeAssessmentSubmission,
                     CollegeAssessmentAttempt,
                     ChatSession, ChatMessage)
-from routes.codearena import execute_code, normalize_output
+from routes.codearena import execute_code, normalize_output, LANGUAGES
 
 college_bp = Blueprint('college', __name__)
 
@@ -857,11 +857,22 @@ def list_programming_questions():
 
 
 _LANGUAGE_ALIASES = {
-    'python': 'python', 'py': 'python',
+    'python': 'python', 'py': 'python', 'python3': 'python',
     'java': 'java',
     'javascript': 'javascript', 'js': 'javascript',
+    'typescript': 'typescript', 'ts': 'typescript',
     'c': 'c',
     'cpp': 'cpp', 'c++': 'cpp', 'c-plus-plus': 'cpp', 'c plus plus': 'cpp',
+    'csharp': 'csharp', 'c#': 'csharp', 'cs': 'csharp',
+    'go': 'go', 'golang': 'go',
+    'kotlin': 'kotlin', 'kt': 'kotlin',
+    'swift': 'swift',
+    'rust': 'rust', 'rs': 'rust',
+    'ruby': 'ruby', 'rb': 'ruby',
+    'php': 'php',
+    'scala': 'scala',
+    'dart': 'dart',
+    'elixir': 'elixir', 'ex': 'elixir', 'exs': 'elixir',
 }
 
 
@@ -936,7 +947,7 @@ def _programming_fields(data):
         return None, 'Title and description are required'
     language = _normalize_language(data.get('language'))
     if language is None:
-        return None, 'Unsupported Programming Language (use Python, Java, JavaScript, C or C++)'
+        return None, 'Unsupported Programming Language'
     time_limit = None
     tl_raw = data.get('time_limit')
     if tl_raw not in (None, ''):
@@ -1088,7 +1099,7 @@ def parse_programming_preview():
         # programming language
         lang = _normalize_language(language_raw)
         if error is None and lang is None:
-            error = 'Unsupported Programming Language (use Python, Java, JavaScript, C or C++)'
+            error = 'Unsupported Programming Language'
         item['language'] = lang or ''
         # marks
         marks = 1
@@ -1746,6 +1757,12 @@ def _build_answer_review(assessment, sub):
             if not q:
                 continue
             data = q.to_dict(include_tests=False)
+            ptests = q.test_cases or []
+            if not ptests and q.sample_input is not None:
+                ptests = [{'input': q.sample_input or '', 'output': q.sample_output or ''}]
+            data['public_test_cases'] = [
+                {'input': (tc.get('input') or '')} for tc in ptests
+                if isinstance(tc, dict) and not tc.get('hidden')]
             entry = code_answers.get(str(item.question_id)) or {}
             code = (entry.get('code') or '').strip() if isinstance(entry, dict) else ''
             if not code:
@@ -1841,6 +1858,62 @@ def start_student_assessment(assessment_id):
     }), 201
 
 
+@college_bp.route('/student/assessments/<int:assessment_id>/run', methods=['POST'])
+def run_student_programming(assessment_id):
+    """Run one public (or custom) test case for the Testcase panel.
+
+    Only public test-case expected outputs are ever compared/returned;
+    hidden cases are evaluated solely at final submission grading.
+    """
+    student, err = _require_student()
+    if err:
+        return err
+    assessment = CollegeAssessment.query.get_or_404(assessment_id)
+    if student.college_id != assessment.college_id or not _is_assigned(student, assessment):
+        return _error('This assessment is not assigned to you', 403)
+    if (assessment.status or 'published') != 'published':
+        return _error('This assessment is not published yet', 403)
+    data = request.get_json(silent=True) or {}
+    try:
+        question_id = int(data.get('question_id'))
+    except (TypeError, ValueError):
+        return _error('question_id is required', 400)
+    item = next((i for i in _assessment_items(assessment)
+                 if i.kind == 'programming' and i.question_id == question_id), None)
+    if not item:
+        return _error('Question not found in this assessment', 404)
+    q = CollegeProgrammingQuestion.query.get(question_id)
+    language = _normalize_language(data.get('language') or 'python')
+    if not language or language not in LANGUAGES:
+        return _error('Unsupported language', 400)
+    code = str(data.get('code') or '')
+    if len(code) > 65536:
+        return _error('Code is too large', 400)
+    stdin = str(data.get('stdin') or '')
+    if len(stdin) > 65536:
+        return _error('Input is too large', 400)
+    expected = None
+    if data.get('test_index') is not None:
+        publics = [tc for tc in (q.test_cases or []) if isinstance(tc, dict) and not tc.get('hidden')]
+        try:
+            ti = int(data['test_index'])
+        except (TypeError, ValueError):
+            return _error('Invalid test_index', 400)
+        if 0 <= ti < len(publics):
+            expected = publics[ti].get('output', '')
+    try:
+        res = execute_code(language, code, stdin)
+    except Exception as exc:
+        return jsonify({'status': 'error', 'stdout': '', 'stderr': str(exc),
+                        'compile_output': '', 'time': 0, 'passed': False,
+                        'expected_output': expected}), 200
+    passed = None
+    if expected is not None:
+        passed = (res.get('status') == 'success'
+                  and normalize_output(res.get('stdout')) == normalize_output(expected))
+    return jsonify({**res, 'passed': passed, 'expected_output': expected}), 200
+
+
 @college_bp.route('/student/assessments/<int:assessment_id>', methods=['GET'])
 def get_student_assessment(assessment_id):
     student, err = _require_student()
@@ -1884,6 +1957,14 @@ def get_student_assessment(assessment_id):
             if q:
                 data = q.to_dict(include_tests=False)
                 data.update({'kind': 'programming', 'marks': item.marks, 'item_id': item.id})
+                # Public test-case inputs only (never expected outputs or
+                # hidden cases) so the student Testcase panel can run them.
+                ptests = q.test_cases or []
+                if not ptests and q.sample_input is not None:
+                    ptests = [{'input': q.sample_input or '', 'output': q.sample_output or ''}]
+                data['public_test_cases'] = [
+                    {'input': (tc.get('input') or '')} for tc in ptests
+                    if isinstance(tc, dict) and not tc.get('hidden')]
                 questions.append(data)
     result['questions'] = questions
     return jsonify(result), 200
@@ -1942,8 +2023,7 @@ def submit_student_assessment(assessment_id):
             all_pass = bool(tests)
             for tc in tests:
                 try:
-                    res = execute_code(language, code, tc.get('input', '')) if language in (
-                        'python', 'java', 'javascript', 'c', 'cpp') else {
+                    res = execute_code(language, code, tc.get('input', '')) if language in LANGUAGES else {
                         'status': 'error', 'stdout': '', 'stderr': 'Unsupported language', 'compile_output': ''}
                 except Exception as exc:
                     res = {'status': 'error', 'stdout': '', 'stderr': str(exc), 'compile_output': ''}

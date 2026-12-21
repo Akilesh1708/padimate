@@ -27,6 +27,17 @@ LANGUAGES = {
     'cpp': {'id': 105, 'name': 'C++ (GCC 14)', 'filename': 'main.cpp'},
     'java': {'id': 91, 'name': 'Java', 'filename': 'Main.java'},
     'javascript': {'id': 97, 'name': 'JavaScript (Node 20)', 'filename': 'main.js'},
+    'typescript': {'id': 101, 'name': 'TypeScript', 'filename': 'main.ts'},
+    'csharp': {'id': 51, 'name': 'C#', 'filename': 'Main.cs'},
+    'go': {'id': 107, 'name': 'Go', 'filename': 'main.go'},
+    'kotlin': {'id': 111, 'name': 'Kotlin', 'filename': 'Main.kt'},
+    'swift': {'id': 83, 'name': 'Swift', 'filename': 'main.swift'},
+    'rust': {'id': 108, 'name': 'Rust', 'filename': 'main.rs'},
+    'ruby': {'id': 72, 'name': 'Ruby', 'filename': 'main.rb'},
+    'php': {'id': 98, 'name': 'PHP', 'filename': 'main.php'},
+    'scala': {'id': 112, 'name': 'Scala', 'filename': 'Main.scala'},
+    'dart': {'id': 90, 'name': 'Dart', 'filename': 'main.dart'},
+    'elixir': {'id': 57, 'name': 'Elixir', 'filename': 'main.exs'},
 }
 MAX_CODE_CHARS = 65536
 MAX_STDIN_CHARS = 65536
