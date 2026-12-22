@@ -154,6 +154,17 @@ function CollegeStudentAssessments() {
     try {
       const res = await collegeAPI.submitStudentAssessment(takingRef.current.id, { answers, code_answers: codes });
       setResult(res.data);
+      // Sync taking with the backend review payload: per-question status and
+      // correct answers come from the server response (computed at submit),
+      // NOT from the pre-submit question list, which has no correct answers
+      // and would wrongly render every answered question as WRONG until
+      // refresh. When results are not released yet there is no review
+      // payload - clear taking so the list (with Completed badge) shows.
+      if (Array.isArray(res.data?.questions)) {
+        setTaking((prev) => (prev ? { ...prev, questions: res.data.questions } : prev));
+      } else {
+        setTaking(null);
+      }
       load();
     } catch (err) {
       submittedRef.current = false;
@@ -376,7 +387,7 @@ function CollegeStudentAssessments() {
                 };
                 const correctLetter = resolveCorrect();
                 const status = q.status || (q.kind === 'mcq'
-                  ? (!selected ? 'unanswered' : (selected === correctLetter ? 'correct' : 'wrong'))
+                  ? (!selected ? 'unanswered' : (String(selected).trim().toUpperCase() === correctLetter ? 'correct' : 'wrong'))
                   : (result.code_answers?.[String(q.id)]?.passed ? 'correct' : 'wrong'));
                 const statusMeta = status === 'correct'
                   ? { label: 'CORRECT', bg: '#059669' }

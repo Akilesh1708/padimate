@@ -1706,19 +1706,26 @@ def _require_student():
 def _normalize_option_letter(value, q):
     """Normalize an answer value to its option letter A-D.
 
-    Accepts a letter ('b', ' B ') or the full option text ('30', 'Queue')
-    by matching against the question's options. Returns '' only when the
+    Accepts a letter ('b', ' B '), an option-id style value ('option_b',
+    'Option B'), the full option text ('30', 'Queue'), or a 1-based index
+    ('2' -> B, only when no option text matches). Returns '' only when the
     value matches nothing (never guesses between different options).
+    Scoring and review both use this normalizer so they cannot disagree.
     """
     raw = str(value or '').strip()
     if not raw:
         return ''
     if len(raw) == 1 and raw.upper() in ('A', 'B', 'C', 'D'):
         return raw.upper()
+    m = re.match(r'(?i)^option[_\s-]?([a-d])$', raw)
+    if m:
+        return m.group(1).upper()
     options = [q.option_a, q.option_b, q.option_c, q.option_d]
     for i, opt in enumerate(options):
         if str(opt or '').strip().lower() == raw.lower():
             return 'ABCD'[i]
+    if len(raw) == 1 and raw in '1234':
+        return 'ABCD'[int(raw) - 1]
     return ''
 
 
@@ -2007,8 +2014,10 @@ def submit_student_assessment(assessment_id):
     for item in _assessment_items(assessment):
         if item.kind == 'mcq':
             q = CollegeQuestion.query.get(item.question_id)
-            chosen = str(answers.get(str(item.question_id)) or answers.get(item.question_id) or '').strip().upper()
-            if q and chosen == (q.correct_option or '').upper():
+            chosen_raw = answers.get(str(item.question_id)) or answers.get(item.question_id) or ''
+            chosen = _normalize_option_letter(chosen_raw, q) if q else ''
+            correct = _normalize_option_letter(q.correct_option, q) if q else ''
+            if q and chosen and chosen == correct:
                 score += float(item.marks or 0)
         elif item.kind == 'programming':
             q = CollegeProgrammingQuestion.query.get(item.question_id)
