@@ -62,19 +62,33 @@ def register():
     # targeted at this student's college/department/year/section can
     # appear in their Assessment section.
     college_id = data.get('college_id') or None
+    college = None
     if college_id:
         try:
             college_id = int(college_id)
         except (TypeError, ValueError):
             return jsonify({'error': 'Invalid college selected'}), 400
         from models import College
-        if not College.query.get(college_id):
+        college = College.query.get(college_id)
+        if not college:
             return jsonify({'error': 'Selected college not found'}), 400
+
+    # Department (optional): when a college is selected, the value must be
+    # one of that college's departments; store the canonical casing.
+    department_raw = (data.get('department') or '').strip()
+    department_value = department_raw or None
+    if college is not None and department_raw:
+        from models import DEFAULT_DEPARTMENTS
+        known = [str(d).strip() for d in (college.departments or []) if str(d).strip()] or list(DEFAULT_DEPARTMENTS)
+        match = next((d for d in known if d.lower() == department_raw.lower()), None)
+        if not match:
+            return jsonify({'error': 'Invalid department for selected college'}), 400
+        department_value = match
 
     student = Student(
         name=full_name, email=email, phone_number=phone_number,
         college_id=college_id,
-        department=(data.get('department') or '').strip() or None,
+        department=department_value,
         year=str(data.get('year') or '').strip() or None,
         section=str(data.get('section') or '').strip() or None,
     )

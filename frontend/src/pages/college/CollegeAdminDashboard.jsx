@@ -44,6 +44,9 @@ function CollegeAdminDashboard() {
   const [error, setError] = useState('');
   const [colleges, setColleges] = useState([]);
   const [selectedCollegeId, setSelectedCollegeId] = useState(user?.college_id || '');
+  const scopeCollege = colleges.find((c) => String(c.id) === String(selectedCollegeId || user?.college_id));
+  const scopeDepartments = (scopeCollege?.departments || []).filter(Boolean);
+  const departmentOptions = scopeDepartments.length ? scopeDepartments : ['CSE', 'AIDS', 'ECE', 'MECH', 'CSBS'];
 
   const [assessmentForm, setAssessmentForm] = useState(emptyAssessmentForm());
   const [creating, setCreating] = useState(false);
@@ -1060,8 +1063,15 @@ function CollegeAdminDashboard() {
                     {inp(assessmentForm, 'subject', setAssessmentForm, { required: true, placeholder: 'e.g. Mathematics' })}
                   </div>
                   <div className="col-md-3">
-                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Department (blank = all)</label>
-                    {inp(assessmentForm, 'department', setAssessmentForm, { placeholder: 'e.g. CSE' })}
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Department</label>
+                    <select className="form-control" style={fld} value={assessmentForm.department || ''}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, department: e.target.value })}>
+                      <option value="">All Departments</option>
+                      {assessmentForm.department && !departmentOptions.includes(assessmentForm.department) && (
+                        <option value={assessmentForm.department}>{assessmentForm.department} (existing)</option>
+                      )}
+                      {departmentOptions.map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
                   </div>
                   <div className="col-md-3">
                     <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Year (blank = all)</label>

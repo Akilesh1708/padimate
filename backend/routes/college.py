@@ -17,7 +17,7 @@ import jwt
 from flask import Blueprint, request, jsonify, send_file
 
 from config import Config
-from models import (db, Student, Admin, College, CollegeQuestion,
+from models import (db, Student, Admin, College, CollegeQuestion, DEFAULT_DEPARTMENTS,
                     CollegeProgrammingQuestion, CollegeAssessment,
                     CollegeAssessmentQuestion, CollegeAssessmentSubmission,
                     CollegeAssessmentAttempt,
@@ -119,6 +119,52 @@ def _field_match(assessment_value, student_value):
     return False
 
 
+def _clean_departments(value):
+    """Normalize a departments payload (list, or comma-separated string)
+    into a de-duplicated list of non-empty names (max 50)."""
+    if isinstance(value, str):
+        value = value.split(',')
+    out = []
+    seen = set()
+    for raw in (value or []):
+        s = str(raw or '').strip()
+        if not s or len(s) > 60:
+            continue
+        key = s.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+    return out[:50]
+
+
+def _college_departments(college):
+    """Configured departments for a college, falling back to the standard
+    list when the college has none configured yet."""
+    if college is not None:
+        cleaned = _clean_departments(getattr(college, 'departments', None))
+        if cleaned:
+            return cleaned
+    return list(DEFAULT_DEPARTMENTS)
+
+
+def _canonical_department(college, value, allow_existing=None):
+    """Resolve a department value against the college's configured list.
+
+    Returns (canonical_value, error). Blank means '' (all departments).
+    allow_existing lets an update keep a legacy stored value unchanged.
+    """
+    v = str(value or '').strip()
+    if not v:
+        return '', None
+    if allow_existing is not None and _norm(v) == _norm(allow_existing):
+        return str(allow_existing).strip(), None
+    for d in _college_departments(college):
+        if _norm(d) == _norm(v):
+            return d, None
+    return None, 'Invalid department for this college'
+
+
 def _assessment_items(assessment):
     return (CollegeAssessmentQuestion.query
             .filter_by(assessment_id=assessment.id)
@@ -204,7 +250,8 @@ def list_public_colleges():
     """Unauthenticated college list for the registration form dropdown
     (id/name/code only - no sensitive data)."""
     rows = College.query.order_by(College.name.asc()).all()
-    return jsonify({'colleges': [{'id': c.id, 'name': c.name, 'code': c.code} for c in rows]}), 200
+    return jsonify({'colleges': [{'id': c.id, 'name': c.name, 'code': c.code,
+                                    'departments': _college_departments(c)} for c in rows]}), 200
 
 
 @college_bp.route('/colleges', methods=['GET'])
@@ -231,7 +278,8 @@ def create_college():
         return _error('College name is required')
     if code and College.query.filter_by(code=code).first():
         return _error('College code already exists', 409)
-    college = College(name=name, code=code or None)
+    college = College(name=name, code=code or None,
+                      departments=_clean_departments(data.get('departments')) or list(DEFAULT_DEPARTMENTS))
     db.session.add(college)
     db.session.commit()
     return jsonify(college.to_dict()), 201
@@ -253,6 +301,8 @@ def update_college(college_id):
         if code and code != college.code and College.query.filter_by(code=code).first():
             return _error('College code already exists', 409)
         college.code = code
+    if 'departments' in data:
+        college.departments = _clean_departments(data.get('departments'))
     db.session.commit()
     return jsonify(college.to_dict()), 200
 
@@ -1404,11 +1454,15 @@ def create_assessment():
     student_ids, problem = _validate_student_assignment(college_id, data.get('student_ids'))
     if problem:
         return _error(problem)
+    dept_value, dept_err = _canonical_department(
+        College.query.get(college_id), data.get('department'))
+    if dept_err:
+        return _error(dept_err)
     assessment = CollegeAssessment(
         college_id=college_id, created_by=admin.id, name=name,
         question_type=question_type,
         subject=(data.get('subject') or '').strip(),
-        department=(data.get('department') or '').strip(),
+        department=dept_value,
         year=str(data.get('year') or '').strip(),
         section=str(data.get('section') or '').strip(),
         duration_minutes=max(1, duration), total_marks=total, passing_marks=passing,
@@ -1451,9 +1505,16 @@ def update_assessment(assessment_id):
     if scope_err:
         return scope_err
     data = request.get_json(silent=True) or {}
-    for field in ('name', 'subject', 'department', 'year', 'section'):
+    for field in ('name', 'subject', 'year', 'section'):
         if field in data:
             setattr(assessment, field, str(data[field] or '').strip())
+    if 'department' in data:
+        dept_value, dept_err = _canonical_department(
+            College.query.get(assessment.college_id), data['department'],
+            allow_existing=assessment.department)
+        if dept_err:
+            return _error(dept_err)
+        assessment.department = dept_value
     if 'question_type' in data:
         new_type = str(data['question_type'] or '').strip().lower()
         if new_type not in ('mcq', 'programming'):

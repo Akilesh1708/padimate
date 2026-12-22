@@ -588,15 +588,22 @@ class SearchHistory(db.Model):
 
 # ---------------- College Assessment System (multi-tenant) ----------------
 
+# Standard department list used when a college has no configured list yet
+# (overridable per college via College.departments).
+DEFAULT_DEPARTMENTS = ['CSE', 'AIDS', 'ECE', 'MECH', 'CSBS']
+
+
 class College(db.Model):
     __tablename__ = 'colleges'
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     name = db.Column(db.String(200), nullable=False)
     code = db.Column(db.String(50), unique=True)
+    departments = db.Column(db.JSON, default=list)  # configured department names for this college
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
         return {'id': self.id, 'name': self.name, 'code': self.code,
+                'departments': self.departments or [],
                 'created_at': self.created_at.isoformat() if self.created_at else None}
 
 

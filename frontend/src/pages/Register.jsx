@@ -75,7 +75,17 @@ function Register() {
   const [showPwd, setShowPwd] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
 
-  const handleChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+  const handleChange = (e) => {
+    if (e.target.name === 'college_id') {
+      // Department choices belong to the selected college - reset on change.
+      setForm({ ...form, college_id: e.target.value, department: '' });
+    } else {
+      setForm({ ...form, [e.target.name]: e.target.value });
+    }
+  };
+
+  const selectedCollege = colleges.find((c) => String(c.id) === String(form.college_id));
+  const departmentOptions = selectedCollege?.departments?.length ? selectedCollege.departments : [];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -193,8 +203,11 @@ function Register() {
                 <div className="row g-2 mb-3">
                   <div className="col-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Department</label>
-                    <input type="text" name="department" className="form-control" value={form.department} onChange={handleChange} placeholder="e.g. CSE"
-                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }} />
+                    <select name="department" className="form-select" value={form.department} onChange={handleChange} disabled={!form.college_id}
+                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }}>
+                      <option value="" style={{ color: '#111827' }}>{form.college_id ? 'Select department (optional)' : 'Select college first'}</option>
+                      {departmentOptions.map((d) => <option key={d} value={d} style={{ color: '#111827' }}>{d}</option>)}
+                    </select>
                   </div>
                   <div className="col-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Year</label>

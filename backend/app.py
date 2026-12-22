@@ -83,6 +83,21 @@ def create_app():
                 except Exception:
                     db.session.rollback()
 
+        try:
+            ccols = {c['name'] for c in db.inspect(db.engine).get_columns('colleges')}
+            if 'departments' not in ccols:
+                db.session.execute(text(
+                    "ALTER TABLE colleges ADD COLUMN departments JSON"))
+                db.session.commit()
+                # Seed the standard department list only at column creation.
+                from models import College as _College, DEFAULT_DEPARTMENTS as _DEF_DEPTS
+                for _c in _College.query.all():
+                    if not _c.departments:
+                        _c.departments = list(_DEF_DEPTS)
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+
     @app.route('/api/health')
     def health_check():
         return jsonify({'status': 'healthy', 'message': 'PadiMate API is running'})
