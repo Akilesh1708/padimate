@@ -64,23 +64,24 @@ def create_app():
             db.session.commit()
         except Exception:
             db.session.rollback()
+        # Per-column migrations: one dialect-incompatible ALTER must not
+        # roll back the others (Postgres rejects BOOLEAN DEFAULT 0).
         try:
             acols = {c['name'] for c in db.inspect(db.engine).get_columns('college_assessment_attempts')}
-            if 'violation_count' not in acols:
-                db.session.execute(text(
-                    "ALTER TABLE college_assessment_attempts ADD COLUMN violation_count INTEGER DEFAULT 0"))
-            if 'is_disqualified' not in acols:
-                db.session.execute(text(
-                    "ALTER TABLE college_assessment_attempts ADD COLUMN is_disqualified BOOLEAN DEFAULT 0"))
-            if 'termination_reason' not in acols:
-                db.session.execute(text(
-                    "ALTER TABLE college_assessment_attempts ADD COLUMN termination_reason VARCHAR(300)"))
-            if 'violation_details' not in acols:
-                db.session.execute(text(
-                    "ALTER TABLE college_assessment_attempts ADD COLUMN violation_details JSON"))
-            db.session.commit()
         except Exception:
-            db.session.rollback()
+            acols = set()
+        for _col, _ddl in (
+            ('violation_count', "ALTER TABLE college_assessment_attempts ADD COLUMN violation_count INTEGER DEFAULT 0"),
+            ('is_disqualified', "ALTER TABLE college_assessment_attempts ADD COLUMN is_disqualified BOOLEAN DEFAULT FALSE"),
+            ('termination_reason', "ALTER TABLE college_assessment_attempts ADD COLUMN termination_reason VARCHAR(300)"),
+            ('violation_details', "ALTER TABLE college_assessment_attempts ADD COLUMN violation_details JSON"),
+        ):
+            if _col not in acols:
+                try:
+                    db.session.execute(text(_ddl))
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
 
     @app.route('/api/health')
     def health_check():
