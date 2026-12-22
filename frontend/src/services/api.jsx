@@ -261,6 +261,7 @@ export const collegeAPI = {
   startStudentAttempt: (id) => api.post(`/college/student/assessments/${id}/start`, {}),
   submitStudentAssessment: (id, data) => api.post(`/college/student/assessments/${id}/submit`, data, { timeout: 600000 }),
   runStudentCode: (id, data) => api.post(`/college/student/assessments/${id}/run`, data, { timeout: 120000 }),
+  recordStudentViolation: (id, data) => api.post(`/college/student/assessments/${id}/violation`, data, { timeout: 30000 }),
 };
 
 export default api;

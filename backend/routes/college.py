@@ -28,6 +28,12 @@ college_bp = Blueprint('college', __name__)
 
 QTYPES = {'mcq', 'aptitude', 'logical', 'verbal', 'technical'}
 DIFFICULTIES = {'Easy', 'Medium', 'Hard'}
+# Same malpractice policy as Code Arena / Quiz: violations 1-2 warn and the
+# attempt continues; the 3rd violation disqualifies it permanently.
+MAX_VIOLATIONS = 3
+COLLEGE_VIOLATION_TYPES = {
+    'tab_switch', 'window_switch', 'visibility_hidden', 'fullscreen_exit', 'page_leave',
+}
 
 
 def _error(message, status=400):
@@ -1801,6 +1807,10 @@ def _status_for(student, assessment):
         assessment_id=assessment.id, student_id=student.id).first()
     if sub:
         return 'submitted', sub
+    attempt = CollegeAssessmentAttempt.query.filter_by(
+        assessment_id=assessment.id, student_id=student.id).first()
+    if attempt and attempt.is_disqualified:
+        return 'disqualified', None
     now = datetime.utcnow()
     if assessment.start_at and now < assessment.start_at:
         return 'upcoming', None
@@ -1865,6 +1875,55 @@ def start_student_assessment(assessment_id):
     }), 201
 
 
+@college_bp.route('/student/assessments/<int:assessment_id>/violation', methods=['POST'])
+def record_student_violation(assessment_id):
+    """Persist one malpractice event on the server-side attempt.
+
+    The count is authoritative and survives refresh/reopen/relogin;
+    the 3rd violation disqualifies the attempt (no marks, no further
+    run/submit). Calls after disqualification are idempotent no-ops.
+    """
+    student, err = _require_student()
+    if err:
+        return err
+    assessment = CollegeAssessment.query.get_or_404(assessment_id)
+    if student.college_id != assessment.college_id or not _is_assigned(student, assessment):
+        return _error('This assessment is not assigned to you', 403)
+    data = request.get_json(silent=True) or {}
+    event_type = (data.get('event_type') or '').strip()
+    if event_type not in COLLEGE_VIOLATION_TYPES:
+        return _error('Invalid violation type', 400)
+    if CollegeAssessmentSubmission.query.filter_by(
+            assessment_id=assessment.id, student_id=student.id).first():
+        return _error('This assessment has already been submitted', 409)
+    attempt = CollegeAssessmentAttempt.query.filter_by(
+        assessment_id=assessment.id, student_id=student.id).first()
+    if not attempt:
+        return _error('No active attempt for this assessment', 404)
+
+    if not attempt.is_disqualified:
+        attempt.violation_count = (attempt.violation_count or 0) + 1
+        details = list(attempt.violation_details or [])
+        details.append({'event_type': event_type, 'at': datetime.utcnow().isoformat()})
+        attempt.violation_details = details
+        if attempt.violation_count >= MAX_VIOLATIONS:
+            attempt.is_disqualified = True
+            attempt.termination_reason = (
+                f'Auto-terminated after {attempt.violation_count} violations '
+                f'(last: {event_type})')[:300]
+        db.session.commit()
+    terminated = bool(attempt.is_disqualified)
+    return jsonify({
+        'violation_count': attempt.violation_count or 0,
+        'max_violations': MAX_VIOLATIONS,
+        'terminated': terminated,
+        'disqualified': terminated,
+        'assessment_status': 'disqualified' if terminated else 'in_progress',
+        'event_type': event_type,
+        'violation_details': attempt.violation_details or [],
+    }), 201
+
+
 @college_bp.route('/student/assessments/<int:assessment_id>/run', methods=['POST'])
 def run_student_programming(assessment_id):
     """Run one public (or custom) test case for the Testcase panel.
@@ -1880,6 +1939,10 @@ def run_student_programming(assessment_id):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
         return _error('This assessment is not published yet', 403)
+    attempt = CollegeAssessmentAttempt.query.filter_by(
+        assessment_id=assessment.id, student_id=student.id).first()
+    if attempt and attempt.is_disqualified:
+        return _error('This attempt has been disqualified due to malpractice violations', 403)
     data = request.get_json(silent=True) or {}
     try:
         question_id = int(data.get('question_id'))
@@ -1937,6 +2000,11 @@ def get_student_assessment(assessment_id):
     attempt = CollegeAssessmentAttempt.query.filter_by(
         assessment_id=assessment.id, student_id=student.id).first()
     result['attempt_started_at'] = attempt.started_at.isoformat() if attempt and attempt.started_at else None
+    result['violation_count'] = (attempt.violation_count or 0) if attempt else 0
+    result['max_violations'] = MAX_VIOLATIONS
+    result['disqualified'] = bool(attempt.is_disqualified) if attempt else False
+    result['violation_details'] = (attempt.violation_details or []) if attempt else []
+    result['termination_reason'] = (attempt.termination_reason if attempt else None)
     if sub:
         result['submitted'] = True
         if assessment.result_visible:
@@ -1990,12 +2058,16 @@ def submit_student_assessment(assessment_id):
     status, existing = _status_for(student, assessment)
     if existing:
         return _error('You have already submitted this assessment', 409)
+    if status == 'disqualified':
+        return _error('This attempt has been disqualified due to malpractice violations', 403)
     if status != 'available':
         return _error('This assessment is not available right now', 400)
     # Enforce the teacher-configured duration from the server-side start
     # (120s grace for the client's auto-submit at zero).
     attempt = CollegeAssessmentAttempt.query.filter_by(
         assessment_id=assessment.id, student_id=student.id).first()
+    if attempt and attempt.is_disqualified:
+        return _error('This attempt has been disqualified due to malpractice violations', 403)
     if attempt and attempt.started_at:
         elapsed = (datetime.utcnow() - attempt.started_at).total_seconds()
         if elapsed > (assessment.duration_minutes or 60) * 60 + 120:

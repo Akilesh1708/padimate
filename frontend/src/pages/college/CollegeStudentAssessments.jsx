@@ -23,6 +23,16 @@ const CODE_LANGS = [
   { id: 'elixir', label: 'Elixir' },
 ];
 
+// Same malpractice policy as CodeArena: violations 1-2 warn, 3rd disqualifies.
+const MAX_VIOLATIONS = 3;
+const VIOLATION_LABELS = {
+  tab_switch: 'Tab switching detected',
+  window_switch: 'Window switching detected',
+  fullscreen_exit: 'Full-screen mode exited',
+  visibility_hidden: 'Page became inactive',
+  page_leave: 'Attempt to leave the assessment page',
+};
+
 function fmtClock(totalSecs) {
   const s = Math.max(0, Math.floor(totalSecs || 0));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -58,8 +68,22 @@ function CollegeStudentAssessments() {
   const [result, setResult] = useState(null);
   const submittedRef = useRef(false);
   const takingRef = useRef(null);
+  // ---- Fullscreen + malpractice state (mirrors CodeArena) ----
+  const [pendingInstr, setPendingInstr] = useState(null); // assessment awaiting instruction acceptance
+  const [agreedInstr, setAgreedInstr] = useState(false);
+  const [violationCount, setViolationCount] = useState(0);
+  const [violationAlert, setViolationAlert] = useState(null); // {type, count}
+  const [violationDetails, setViolationDetails] = useState([]);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fsWarning, setFsWarning] = useState('');
+  const violationCountRef = useRef(0);
+  const lastViolationRef = useRef({ ts: 0, group: '' });
+  const suppressViolationsRef = useRef(false);
+  const fullscreenGrantedRef = useRef(false);
+  const attemptStartedAtRef = useRef(null);
 
   useEffect(() => { takingRef.current = taking; }, [taking]);
+  useEffect(() => { attemptStartedAtRef.current = attemptStartedAt; }, [attemptStartedAt]);
 
   const load = useCallback(async () => {
     try {
@@ -101,14 +125,19 @@ function CollegeStudentAssessments() {
         const startRes = await collegeAPI.startStudentAttempt(a.id);
         startedAt = parseUtc(startRes.data.attempt_started_at);
       } catch (e) {
-        if (e.response?.status === 409) {
-          // Already submitted - fall through to the detail view below.
-        } else {
-          throw e;
-        }
+        // 409 = already submitted; 400 = disqualified/not available.
+        // Either way the detail view below decides what to show.
       }
       const res = await collegeAPI.studentAssessment(a.id);
       const detail = res.data;
+      if (detail.status === 'disqualified' || detail.disqualified) {
+        setTaking(detail);
+        setResult({ ...detail, disqualified: true, score: 0, passed: false });
+        violationCountRef.current = detail.violation_count || 0;
+        setViolationCount(detail.violation_count || 0);
+        setViolationDetails(detail.violation_details || []);
+        return;
+      }
       if (detail.submitted) {
         setResult(detail);
         setTaking(detail);
@@ -129,6 +158,11 @@ function CollegeStudentAssessments() {
         load();
         return;
       }
+      violationCountRef.current = detail.violation_count || 0;
+      setViolationCount(detail.violation_count || 0);
+      setViolationDetails(detail.violation_details || []);
+      suppressViolationsRef.current = false;
+      setViolationAlert(null);
       setTaking(detail);
       setResult(null);
       setCurrentIdx(0);
@@ -153,6 +187,8 @@ function CollegeStudentAssessments() {
     setError('');
     try {
       const res = await collegeAPI.submitStudentAssessment(takingRef.current.id, { answers, code_answers: codes });
+      suppressViolationsRef.current = true;
+      exitFullscreen();
       setResult(res.data);
       // Sync taking with the backend review payload: per-question status and
       // correct answers come from the server response (computed at submit),
@@ -176,7 +212,149 @@ function CollegeStudentAssessments() {
   const handleSubmitRef = useRef(handleSubmit);
   useEffect(() => { handleSubmitRef.current = handleSubmit; });
 
+  // ---- Fullscreen helpers (same pattern as CodeArena) ----
+  const requestFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) { setIsFullscreen(true); fullscreenGrantedRef.current = true; return true; }
+      if (!document.documentElement.requestFullscreen) throw new Error('unsupported');
+      const request = document.documentElement.requestFullscreen().then(() => 'ok').catch(() => 'err');
+      const timedOut = new Promise((resolve) => setTimeout(() => resolve('timeout'), 1500));
+      const result = await Promise.race([request, timedOut]);
+      if (result === 'ok') {
+        fullscreenGrantedRef.current = true;
+        setIsFullscreen(true);
+        setFsWarning('');
+        return true;
+      }
+      fullscreenGrantedRef.current = false;
+      setIsFullscreen(false);
+      setFsWarning('Full-screen could not be activated in this browser. You can continue, but leaving this window will be recorded as a violation.');
+      return false;
+    } catch (e) {
+      fullscreenGrantedRef.current = false;
+      setIsFullscreen(false);
+      setFsWarning('Full-screen could not be activated in this browser. You can continue, but leaving this window will be recorded as a violation.');
+      return false;
+    }
+  };
+
+  const exitFullscreen = useCallback(() => {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    } catch (e) { /* unsupported */ }
+    setIsFullscreen(false);
+  }, []);
+
+  const disqualifyNow = (count, details) => {
+    suppressViolationsRef.current = true;
+    setViolationAlert(null);
+    exitFullscreen();
+    setViolationCount(count);
+    if (Array.isArray(details)) setViolationDetails(details);
+    const t = takingRef.current;
+    setResult({
+      disqualified: true, result_visible: true, passed: false, score: 0,
+      total_marks: t?.total_marks || 0, passing_threshold: t?.passing_marks || 0,
+      submitted_at: new Date().toISOString(),
+      violation_count: count, violation_details: Array.isArray(details) ? details : [],
+      questions: [], code_answers: {},
+    });
+    load();
+  };
+
+  // ---- Malpractice detection (server-persisted; mirrors CodeArena) ----
+  const recordViolation = useCallback(async (type) => {
+    if (submittedRef.current || suppressViolationsRef.current) return;
+    const aid = takingRef.current?.id;
+    if (!aid) return;
+
+    const group = ['tab_switch', 'window_switch', 'visibility_hidden', 'page_leave'].includes(type) ? 'focus' : type;
+    const now = Date.now();
+    const last = lastViolationRef.current;
+    if (last.group === group && now - last.ts < 2000) return; // same burst - count once
+    // Startup grace so the fullscreen-engagement transient is not counted.
+    if (attemptStartedAtRef.current && now - attemptStartedAtRef.current < 2000) return;
+    lastViolationRef.current = { ts: now, group };
+
+    violationCountRef.current += 1;
+    const localCount = violationCountRef.current;
+    setViolationCount(localCount);
+
+    let count = localCount;
+    let details = null;
+    try {
+      const res = await collegeAPI.recordStudentViolation(aid, { event_type: type });
+      count = res.data.violation_count ?? localCount;
+      violationCountRef.current = count;
+      setViolationCount(count);
+      details = Array.isArray(res.data.violation_details) ? res.data.violation_details : null;
+      if (details) setViolationDetails(details);
+      if (res.data.disqualified || count >= MAX_VIOLATIONS) { disqualifyNow(count, details); return; }
+    } catch (e) {
+      // Backend unreachable - local count is kept for this session.
+    }
+    if (count >= MAX_VIOLATIONS) { disqualifyNow(count, details); return; }
+    setViolationAlert({ type, count });
+  }, [exitFullscreen, load]);
+
+  const recordRef = useRef(recordViolation);
+  useEffect(() => { recordRef.current = recordViolation; }, [recordViolation]);
+
+  // Register browser-event listeners only while the assessment is active.
+  useEffect(() => {
+    if (!taking || result) return undefined;
+
+    const onVisibility = () => { if (document.hidden) recordRef.current('tab_switch'); };
+    const onBlur = () => { if (!document.hidden) recordRef.current('window_switch'); };
+    const onFullscreenChange = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreen(fs);
+      if (fs) {
+        fullscreenGrantedRef.current = true;
+        setFsWarning('');
+      } else if (fullscreenGrantedRef.current && !submittedRef.current && !suppressViolationsRef.current) {
+        recordRef.current('fullscreen_exit');
+      }
+    };
+    window.history.pushState({ collegeAssessment: true }, '');
+    const onPopState = () => {
+      if (submittedRef.current || suppressViolationsRef.current) return;
+      window.history.pushState({ collegeAssessment: true }, '');
+      recordRef.current('window_switch');
+    };
+    const onBeforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [taking, result]);
+
+  const acknowledgeWarning = async () => {
+    setViolationAlert(null);
+    if (!document.fullscreenElement && fullscreenGrantedRef.current) {
+      await requestFullscreen();
+    }
+  };
+
+  const beginAssessment = () => {
+    const a = pendingInstr;
+    if (!a || !agreedInstr) return;
+    requestFullscreen(); // from the click gesture; never blocks the start
+    setPendingInstr(null);
+    startAssessment(a);
+  };
+
   const statusBadge = (a) => {
+    if (a.status === 'disqualified') return <span className="badge bg-danger">Disqualified</span>;
     if (a.status === 'submitted') return <span className="badge bg-success">Completed</span>;
     if (a.status === 'available') return <span className="badge bg-primary">Available</span>;
     if (a.status === 'upcoming') return <span className="badge bg-warning text-dark">Upcoming</span>;
@@ -274,6 +452,80 @@ function CollegeStudentAssessments() {
 
         {error && <div className="alert alert-danger py-2" style={{ fontSize: 13 }}>{error}</div>}
 
+        {/* Assessment instructions gate (mirrors CodeArena): Start is
+            enabled only after agreeing; the click also requests fullscreen. */}
+        {pendingInstr && (
+          <div className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
+            style={{ background: 'rgba(15,23,42,0.65)', zIndex: 2000 }}>
+            <div className="card mx-3" style={{ borderRadius: 16, border: 'none', maxWidth: 560, width: '100%', maxHeight: '92vh', overflowY: 'auto' }}>
+              <div className="card-body p-4 p-md-5 text-center">
+                <i className="bi bi-shield-lock" style={{ fontSize: 40, color: '#4F46E5' }}></i>
+                <h5 className="fw-bold mt-2 mb-1">Assessment Instructions</h5>
+                <p className="text-muted mb-3" style={{ fontSize: 13 }}>
+                  {pendingInstr.name} · {pendingInstr.subject || 'Assessment'} · {pendingInstr.question_count || 0} questions · {pendingInstr.duration_minutes || 60} minutes · {pendingInstr.total_marks || 0} marks
+                </p>
+                <ul className="text-start mb-4" style={{ fontSize: 13, color: '#4b5563', lineHeight: 1.8 }}>
+                  <li>Clicking <strong>Start Assessment</strong> enters full-screen mode. Stay inside the assessment until you submit — other app pages are locked during the assessment.</li>
+                  <li>Do not switch tabs, leave the browser window, exit full-screen, or try to navigate away. These are recorded as malpractice violations.</li>
+                  <li><strong>Violation 1</strong> and <strong>Violation 2</strong> show a warning and you may continue. The <strong>3rd violation stops the assessment immediately</strong> and marks it <strong>Malpractice – Disqualified</strong>. No marks are awarded.</li>
+                  <li>The timer starts the first time you start and cannot be extended by refreshing. Refreshing resumes this same attempt with the same violation count.</li>
+                  <li>Once you submit, your answers cannot be changed.</li>
+                </ul>
+                {fsWarning && <div className="alert alert-warning text-start" style={{ fontSize: 13 }}>{fsWarning}</div>}
+                <div className="form-check text-start mb-3">
+                  <input type="checkbox" className="form-check-input" id="college-assessment-agreement"
+                    checked={agreedInstr} onChange={(e) => setAgreedInstr(e.target.checked)} />
+                  <label className="form-check-label" htmlFor="college-assessment-agreement" style={{ fontSize: 13 }}>
+                    I have read and agree to the assessment instructions.
+                  </label>
+                </div>
+                <div className="d-flex gap-2">
+                  <button type="button" className="btn btn-outline-secondary px-3 py-2" style={{ borderRadius: 10, fontSize: 13 }}
+                    onClick={() => setPendingInstr(null)}>
+                    Cancel
+                  </button>
+                  <button type="button" className="btn btn-primary px-4 py-2 flex-grow-1" disabled={!agreedInstr}
+                    onClick={beginAssessment}
+                    style={{ background: 'linear-gradient(135deg, #4F46E5, #7C3AED)', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
+                    <i className="bi bi-play-circle me-2"></i>Start Assessment
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Malpractice warning modal (same behaviour as CodeArena) */}
+        {violationAlert && (
+          <div className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
+            style={{ background: 'rgba(15,23,42,0.65)', zIndex: 2000 }}>
+            <div className="card mx-3" style={{ borderRadius: 16, border: 'none', maxWidth: 480, width: '100%' }}>
+              <div className="card-body p-4 text-center">
+                <div style={{ height: 5, borderRadius: 999, background: '#F59E0B', marginBottom: 16 }}></div>
+                <i className="bi bi-exclamation-triangle" style={{ fontSize: 40, color: '#F59E0B' }}></i>
+                <h5 className="fw-bold mt-2 mb-2" style={{ color: '#991B1B' }}>
+                  Warning {violationAlert.count}: Malpractice Violation
+                </h5>
+                <p className="mb-1" style={{ fontSize: 16, color: '#374151', fontWeight: 700 }}>
+                  Violation Count: {violationAlert.count}/{MAX_VIOLATIONS}
+                </p>
+                <p className="mb-1" style={{ fontSize: 13, fontWeight: 600 }}>
+                  {VIOLATION_LABELS[violationAlert.type] || 'Violation detected'}
+                </p>
+                <p className="mb-3" style={{ fontSize: 13, color: '#6b7280' }}>
+                  {violationAlert.count === 1
+                    ? `Warning 1: ${VIOLATION_LABELS[violationAlert.type] || 'Violation detected'}. Please stay on the assessment screen. Another violation will be recorded.`
+                    : 'Warning 2: Another malpractice violation detected. One more violation will disqualify your assessment.'}
+                </p>
+                <button type="button" className="btn btn-danger px-4 py-2" onClick={acknowledgeWarning}
+                  style={{ borderRadius: 10, fontSize: 13, fontWeight: 600 }}>
+                  <i className="bi bi-shield-check me-2"></i>I Understand — Continue Assessment
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {!taking ? (
           loading ? (
             <div className="card text-center py-5" style={{ borderRadius: 16, border: 'none' }}><LoadingSpinner /></div>
@@ -309,7 +561,7 @@ function CollegeStudentAssessments() {
                         )}
                       </div>
                       {a.status === 'available' && (
-                        <button type="button" className="btn btn-primary w-100" onClick={() => startAssessment(a)}
+                        <button type="button" className="btn btn-primary w-100" onClick={() => { setPendingInstr(a); setAgreedInstr(false); setError(''); }}
                           style={{ background: 'linear-gradient(135deg, #4F46E5, #7C3AED)', border: 'none', borderRadius: 10, fontSize: 13, padding: '9px 16px' }}>
                           <i className="bi bi-play-circle me-1"></i>Start Assessment
                         </button>
@@ -318,6 +570,12 @@ function CollegeStudentAssessments() {
                         <button type="button" className="btn btn-outline-primary w-100" onClick={() => startAssessment(a)}
                           style={{ borderRadius: 10, fontSize: 13, padding: '9px 16px' }}>
                           <i className="bi bi-eye me-1"></i>View Submission
+                        </button>
+                      )}
+                      {a.status === 'disqualified' && (
+                        <button type="button" className="btn btn-outline-danger w-100" onClick={() => startAssessment(a)}
+                          style={{ borderRadius: 10, fontSize: 13, padding: '9px 16px' }}>
+                          <i className="bi bi-shield-exclamation me-1"></i>View Submission
                         </button>
                       )}
                     </div>
@@ -345,7 +603,22 @@ function CollegeStudentAssessments() {
 
               <div className="card mb-4 text-center" style={{ borderRadius: 16, border: `2px solid ${result.result_visible === false ? '#F59E0B' : result.passed ? '#10B981' : '#EF4444'}`, background: result.result_visible === false ? '#fffbeb' : result.passed ? '#f0fdf4' : '#fef2f2' }}>
                 <div className="card-body p-4">
-                  {result.result_visible === false ? (
+                  {result.disqualified ? (
+                    <>
+                      <i className="bi bi-shield-exclamation" style={{ fontSize: 40, color: '#DC2626' }}></i>
+                      <h5 className="fw-bold mt-2 mb-1" style={{ color: '#991B1B' }}>Disqualified Due to Malpractice</h5>
+                      <p className="mb-1" style={{ fontSize: 13.5, color: '#7f1d1d' }}>
+                        Your assessment has been disqualified after {result.violation_count || violationCount} malpractice violation(s) (tab switching, window switching, or exiting full-screen). No marks are awarded for this attempt.
+                      </p>
+                      {(result.violation_details || violationDetails || []).length > 0 && (
+                        <div className="mt-2" style={{ fontSize: 12.5, color: '#991b1b' }}>
+                          {(result.violation_details || violationDetails || []).map((v, i) => (
+                            <div key={i}>Violation {i + 1}: {VIOLATION_LABELS[v.event_type] || v.event_type}{v.at ? ` · ${fmtDateTime(v.at)}` : ''}</div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : result.result_visible === false ? (
                     <>
                       <i className="bi bi-hourglass-split" style={{ fontSize: 40, color: '#D97706' }}></i>
                       <h5 className="fw-bold mt-2 mb-1" style={{ color: '#92400e' }}>Submitted Successfully</h5>
@@ -375,7 +648,7 @@ function CollegeStudentAssessments() {
                 </div>
               </div>
 
-              {(taking.questions || []).map((q, idx) => {
+              {!result.disqualified && (taking.questions || []).map((q, idx) => {
                 const selected = q.selected_option || answers[String(q.id)] || '';
                 // Normalize correct answer to a letter even if stored as
                 // option text, so the review never shows an empty value.
@@ -460,7 +733,14 @@ function CollegeStudentAssessments() {
                   <span className="badge" style={{ background: (secondsLeft ?? 9999) < 60 ? '#fef2f2' : '#f0fdf4', color: (secondsLeft ?? 9999) < 60 ? '#dc2626' : '#16a34a', fontSize: 13, padding: '7px 14px' }}>
                     <i className="bi bi-clock me-1"></i>{fmtClock(secondsLeft)}
                   </span>
+                  <span className="badge" style={{ background: violationCount >= MAX_VIOLATIONS ? '#fef2f2' : violationCount > 0 ? '#fffbeb' : '#f0fdf4', color: violationCount >= MAX_VIOLATIONS ? '#dc2626' : violationCount > 0 ? '#d97706' : '#16a34a', fontSize: 12, padding: '7px 12px' }}>
+                    <i className="bi bi-exclamation-triangle me-1"></i>{violationCount > 0 ? `Violation ${violationCount}/${MAX_VIOLATIONS}` : 'Violations: 0'}
+                  </span>
+                  <span className="badge" style={{ background: '#eef2ff', color: '#4F46E5', fontSize: 12, padding: '7px 12px' }}>
+                    <i className="bi bi-arrows-fullscreen me-1"></i>Full-Screen Assessment{isFullscreen ? ' Active' : ''}
+                  </span>
                   <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                    disabled title="Submit the assessment to finish"
                     onClick={() => { setTaking(null); setAttemptStartedAt(null); submittedRef.current = false; }}>
                     <i className="bi bi-arrow-left me-1"></i>Back
                   </button>

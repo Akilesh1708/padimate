@@ -742,6 +742,12 @@ class CollegeAssessmentAttempt(db.Model):
     assessment_id = db.Column(db.Integer, db.ForeignKey('college_assessments.id'), nullable=False, index=True)
     student_id = db.Column(db.Integer, db.ForeignKey('students.id'), nullable=False, index=True)
     started_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Malpractice tracking (mirrors CodeArena): count survives refresh/
+    # reopen; the 3rd violation disqualifies the attempt permanently.
+    violation_count = db.Column(db.Integer, default=0)
+    is_disqualified = db.Column(db.Boolean, default=False)
+    termination_reason = db.Column(db.String(300))
+    violation_details = db.Column(db.JSON, default=list)  # [{event_type, at}]
 
 
 class CollegeAssessmentSubmission(db.Model):
