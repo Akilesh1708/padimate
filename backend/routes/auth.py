@@ -84,6 +84,11 @@ def register():
         if not match:
             return jsonify({'error': 'Invalid department for selected college'}), 400
         department_value = match
+    elif department_raw:
+        # No college selected: still store the canonical code when the
+        # free-text department is a known alias (e.g. full name -> CSBS).
+        from models import canonical_department
+        department_value = canonical_department(department_raw) or None
 
     student = Student(
         name=full_name, email=email, phone_number=phone_number,

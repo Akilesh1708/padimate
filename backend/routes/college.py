@@ -18,6 +18,7 @@ from flask import Blueprint, request, jsonify, send_file
 
 from config import Config
 from models import (db, Student, Admin, College, CollegeQuestion, DEFAULT_DEPARTMENTS,
+                    department_key, canonical_department,
                     CollegeProgrammingQuestion, CollegeAssessment,
                     CollegeAssessmentQuestion, CollegeAssessmentSubmission,
                     CollegeAssessmentAttempt,
@@ -105,10 +106,14 @@ def _norm(value):
 
 
 def _field_match(assessment_value, student_value):
-    """Targeting match: blank assessment field matches everyone; otherwise
-    compare normalized text, and for year-like values compare the digits
-    (so 'Year 2', '2nd Year' and '2' all match)."""
+    """Targeting match for year/section: blank assessment field matches
+    everyone; a blank student field (not specified at registration) also
+    matches, so an incomplete profile never silently hides an assessment.
+    Otherwise compare normalized text, and for year-like values compare
+    the digits (so 'Year 2', '2nd Year' and '2' all match)."""
     if not str(assessment_value or '').strip():
+        return True
+    if not str(student_value or '').strip():
         return True
     if _norm(assessment_value) == _norm(student_value):
         return True
@@ -117,6 +122,20 @@ def _field_match(assessment_value, student_value):
     if a_digits and s_digits and a_digits == s_digits:
         return True
     return False
+
+
+def _dept_match(assessment_value, student_value):
+    """Department targeting match via canonical alias keys: blank
+    assessment department matches everyone in the college; a specific
+    department matches only students whose department resolves to the
+    same canonical code (CSBS == 'Computer Science and Business Systems',
+    case/space/punctuation-insensitive). A blank student department
+    never matches a specific-department assessment."""
+    if not str(assessment_value or '').strip():
+        return True
+    a_key = department_key(assessment_value)
+    s_key = department_key(student_value)
+    return bool(a_key) and a_key == s_key
 
 
 def _clean_departments(value):
@@ -182,7 +201,7 @@ def _assigned_students(assessment):
             continue
     for s in students:
         if s.id in explicit_ids or (
-                _field_match(assessment.department, s.department)
+                _dept_match(assessment.department, s.department)
                 and _field_match(assessment.year, s.year)
                 and _field_match(assessment.section, s.section)):
             result.append(s)
@@ -387,7 +406,7 @@ def create_admin_account():
     account = Admin(
         username=username, email=email,
         role=new_role, college_id=None if new_role == 'superadmin' else college_id,
-        department=(data.get('department') or '').strip() or None,
+        department=canonical_department(data.get('department')) or None,
         can_create_assessments=bool(data.get('can_create_assessments')),
     )
     account.set_password(password)
@@ -441,7 +460,7 @@ def create_college_student():
     student = Student(
         name=name, email=email,
         college_id=admin.college_id,
-        department=(data.get('department') or '').strip() or None,
+        department=canonical_department(data.get('department')) or None,
         year=(data.get('year') or '').strip() or None,
         section=(data.get('section') or '').strip() or None,
         phone_number=(data.get('phone_number') or '').strip() or None,

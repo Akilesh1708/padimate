@@ -592,6 +592,63 @@ class SearchHistory(db.Model):
 # (overridable per college via College.departments).
 DEFAULT_DEPARTMENTS = ['CSE', 'AIDS', 'ECE', 'MECH', 'CSBS']
 
+# Department alias mapping: normalized alias -> canonical department code.
+# Students registered with free-text departments (e.g. the full name)
+# must match assessments created with the code (e.g. CSBS) and vice versa.
+DEPARTMENT_ALIASES = {
+    'csbs': 'CSBS',
+    'computer science and business systems': 'CSBS',
+    'computer science and business system': 'CSBS',
+    'cse': 'CSE',
+    'computer science': 'CSE',
+    'computer science and engineering': 'CSE',
+    'computer science engineering': 'CSE',
+    'aids': 'AIDS',
+    'artificial intelligence and data science': 'AIDS',
+    'artificial intelligence and data sciences': 'AIDS',
+    'ai and data science': 'AIDS',
+    'ai and ds': 'AIDS',
+    'artificial intelligence': 'AIDS',
+    'ece': 'ECE',
+    'electronics and communication engineering': 'ECE',
+    'electronics and communications engineering': 'ECE',
+    'electronics communication engineering': 'ECE',
+    'mech': 'MECH',
+    'mechanical engineering': 'MECH',
+    'mechanical': 'MECH',
+    'it': 'IT',
+    'information technology': 'IT',
+    'information technologies': 'IT',
+    'eee': 'EEE',
+    'electrical and electronics engineering': 'EEE',
+    'electrical electronics engineering': 'EEE',
+    'electrical and electronic engineering': 'EEE',
+}
+
+
+def _dept_norm_key(value):
+    import re as _re
+    s = str(value or '').strip().lower().replace('&', ' and ')
+    s = _re.sub(r'[^a-z0-9]+', ' ', s)
+    return ' '.join(s.split())
+
+
+def department_key(value):
+    """Canonical comparison key for a department value ('' when blank)."""
+    k = _dept_norm_key(value)
+    if not k:
+        return ''
+    return DEPARTMENT_ALIASES.get(k, k)
+
+
+def canonical_department(value):
+    """Canonical display/stored form: the code for known aliases, else the
+    trimmed original value ('' when blank)."""
+    v = str(value or '').strip()
+    if not v:
+        return ''
+    return DEPARTMENT_ALIASES.get(_dept_norm_key(v), v)
+
 
 class College(db.Model):
     __tablename__ = 'colleges'
