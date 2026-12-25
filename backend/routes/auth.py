@@ -79,7 +79,8 @@ def register():
     department_value = department_raw or None
     if college is not None and department_raw:
         from models import DEFAULT_DEPARTMENTS
-        known = [str(d).strip() for d in (college.departments or []) if str(d).strip()] or list(DEFAULT_DEPARTMENTS)
+        configured = [str(d).strip() for d in (college.departments or []) if str(d).strip()]
+        known = configured + [d for d in DEFAULT_DEPARTMENTS if d not in configured]
         match = next((d for d in known if d.lower() == department_raw.lower()), None)
         if not match:
             return jsonify({'error': 'Invalid department for selected college'}), 400

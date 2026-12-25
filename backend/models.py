@@ -590,7 +590,7 @@ class SearchHistory(db.Model):
 
 # Standard department list used when a college has no configured list yet
 # (overridable per college via College.departments).
-DEFAULT_DEPARTMENTS = ['CSE', 'AIDS', 'ECE', 'MECH', 'CSBS']
+DEFAULT_DEPARTMENTS = ['CSE', 'AIDS', 'ECE', 'MECH', 'CSBS', 'IT', 'EEE']
 
 # Department alias mapping: normalized alias -> canonical department code.
 # Students registered with free-text departments (e.g. the full name)

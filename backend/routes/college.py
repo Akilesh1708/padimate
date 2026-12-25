@@ -163,7 +163,9 @@ def _college_departments(college):
     if college is not None:
         cleaned = _clean_departments(getattr(college, 'departments', None))
         if cleaned:
-            return cleaned
+            # Configured departments first; standard ones always remain
+            # selectable (e.g. IT) even if a college configured a subset.
+            return cleaned + [d for d in DEFAULT_DEPARTMENTS if d not in cleaned]
     return list(DEFAULT_DEPARTMENTS)
 
 
