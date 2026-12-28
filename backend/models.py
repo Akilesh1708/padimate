@@ -20,7 +20,9 @@ class Student(db.Model):
     last_active_date = db.Column(db.Date)
     # College assignment (multi-college isolation); null = PADIMATE-only user
     college_id = db.Column(db.Integer, db.ForeignKey('colleges.id'), index=True)
+    college_name = db.Column(db.String(200))  # display/reference snapshot at registration
     department = db.Column(db.String(100))
+    department_name = db.Column(db.String(100))  # display/reference snapshot at registration
     year = db.Column(db.String(20))
     section = db.Column(db.String(20))
     # Password reset: only a SHA-256 hash of the token is stored.

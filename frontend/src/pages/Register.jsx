@@ -106,12 +106,22 @@ function Register() {
       setLoading(false);
       return;
     }
+    if (!form.college_id) {
+      setError('Please select your college');
+      setLoading(false);
+      return;
+    }
+    if (!form.department) {
+      setError('Please select your department');
+      setLoading(false);
+      return;
+    }
     try {
       await authAPI.register({
         first_name: form.first_name.trim(), last_name: form.last_name.trim(), email: form.email,
         password: form.password,
-        college_id: form.college_id ? Number(form.college_id) : undefined,
-        department: form.department.trim() || undefined,
+        college_id: Number(form.college_id),
+        department: form.department.trim(),
         year: form.year.trim() || undefined,
         section: form.section.trim() || undefined,
       });
@@ -188,14 +198,14 @@ function Register() {
                   </div>
                 </div>
                 <div className="mb-3">
-                  <label className="form-label text-white-50 small fw-medium mb-1">College <span style={{ color: 'rgba(255,255,255,0.45)' }}>(optional — to see your college assessments)</span></label>
+                  <label className="form-label text-white-50 small fw-medium mb-1">College Name</label>
                   <div className="input-group">
                     <span className="input-group-text" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRight: 'none', borderRadius: '12px 0 0 12px', color: '#A78BFA' }}>
                       <i className="bi bi-bank"></i>
                     </span>
                     <select name="college_id" className="form-select" value={form.college_id} onChange={handleChange}
                       style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#fff', padding: '12px 16px', fontSize: 14 }}>
-                      <option value="" style={{ color: '#111827' }}>No college (Padimate practice only)</option>
+                      <option value="" style={{ color: '#111827' }}>Select Your College</option>
                       {colleges.map((c) => <option key={c.id} value={c.id} style={{ color: '#111827' }}>{c.name}</option>)}
                     </select>
                   </div>
@@ -205,10 +215,10 @@ function Register() {
                     <label className="form-label text-white-50 small fw-medium mb-1">Department</label>
                     <select name="department" className="form-select" value={form.department} onChange={handleChange} disabled={!form.college_id}
                       style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }}>
-                      <option value="" style={{ color: '#111827' }}>{form.college_id ? 'Select dept (optional)' : 'Select college first'}</option>
+                      <option value="" style={{ color: '#111827' }}>{form.college_id ? 'Select Your Department' : 'Select Your College'}</option>
                       {departmentOptions.map((d) => <option key={d} value={d} style={{ color: '#111827' }}>{d}</option>)}
                     </select>
-                    {!form.college_id && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>Select college above first</div>}
+                    {!form.college_id && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>Select your college above first</div>}
                   </div>
                   <div className="col-6 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Year</label>

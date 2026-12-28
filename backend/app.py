@@ -98,6 +98,33 @@ def create_app():
         except Exception:
             db.session.rollback()
 
+        try:
+            scols = {c['name'] for c in db.inspect(db.engine).get_columns('students')}
+            for _col, _ddl in (
+                ('college_name', "ALTER TABLE students ADD COLUMN college_name VARCHAR(200)"),
+                ('department_name', "ALTER TABLE students ADD COLUMN department_name VARCHAR(100)"),
+            ):
+                if _col not in scols:
+                    try:
+                        db.session.execute(text(_ddl))
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+            # Backfill display snapshots for existing college students.
+            try:
+                from models import College as _College2, Student as _Student2
+                for _s in _Student2.query.filter(_Student2.college_id.isnot(None)).all():
+                    _c = _College2.query.get(_s.college_id)
+                    if _c and not _s.college_name:
+                        _s.college_name = _c.name
+                    if _s.department and not _s.department_name:
+                        _s.department_name = _s.department
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+        except Exception:
+            db.session.rollback()
+
     @app.route('/api/health')
     def health_check():
         return jsonify({'status': 'healthy', 'message': 'PadiMate API is running'})

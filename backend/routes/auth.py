@@ -58,43 +58,44 @@ def register():
     if existing:
         return jsonify({'error': 'Email already registered'}), 409  # frontend adds Sign In / reset-password guidance
 
-    # Optional college assignment at registration so college assessments
-    # targeted at this student's college/department/year/section can
-    # appear in their Assessment section.
+    # College + department are REQUIRED at registration (no defaults):
+    # the student-facing form starts empty and the user must pick their
+    # actual college, then a department belonging to that college. The
+    # saved registration department is the source of truth for
+    # assessment visibility; name snapshots are kept for display.
     college_id = data.get('college_id') or None
-    college = None
-    if college_id:
-        try:
-            college_id = int(college_id)
-        except (TypeError, ValueError):
-            return jsonify({'error': 'Invalid college selected'}), 400
-        from models import College
-        college = College.query.get(college_id)
-        if not college:
-            return jsonify({'error': 'Selected college not found'}), 400
+    if not college_id:
+        return jsonify({'error': 'Please select your college'}), 400
+    try:
+        college_id = int(college_id)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid college selected'}), 400
+    from models import College, DEFAULT_DEPARTMENTS, canonical_department, department_key
+    college = College.query.get(college_id)
+    if not college:
+        return jsonify({'error': 'Selected college not found'}), 400
 
-    # Department (optional): when a college is selected, the value must be
-    # one of that college's departments; store the canonical casing.
     department_raw = (data.get('department') or '').strip()
-    department_value = department_raw or None
-    if college is not None and department_raw:
-        from models import DEFAULT_DEPARTMENTS
-        configured = [str(d).strip() for d in (college.departments or []) if str(d).strip()]
-        known = configured + [d for d in DEFAULT_DEPARTMENTS if d not in configured]
-        match = next((d for d in known if d.lower() == department_raw.lower()), None)
-        if not match:
-            return jsonify({'error': 'Invalid department for selected college'}), 400
-        department_value = match
-    elif department_raw:
-        # No college selected: still store the canonical code when the
-        # free-text department is a known alias (e.g. full name -> CSBS).
-        from models import canonical_department
-        department_value = canonical_department(department_raw) or None
+    if not department_raw:
+        return jsonify({'error': 'Please select your department'}), 400
+    configured = [str(d).strip() for d in (college.departments or []) if str(d).strip()]
+    known = configured + [d for d in DEFAULT_DEPARTMENTS if d not in configured]
+    wanted_key = department_key(department_raw)
+    match = next((d for d in known if department_key(d) == wanted_key), None)
+    if not match:
+        # Accept a known alias (e.g. full name) only via its canonical code.
+        canon = canonical_department(department_raw)
+        match = next((d for d in known if department_key(d) == department_key(canon)), None)
+    if not match:
+        return jsonify({'error': 'Invalid department for selected college'}), 400
+    department_value = canonical_department(match) or match
 
     student = Student(
         name=full_name, email=email, phone_number=phone_number,
         college_id=college_id,
+        college_name=college.name,
         department=department_value,
+        department_name=department_value,
         year=str(data.get('year') or '').strip() or None,
         section=str(data.get('section') or '').strip() or None,
     )
@@ -104,7 +105,9 @@ def register():
 
     return jsonify({
         'message': 'Registration successful. Please sign in.',
-        'student': {'id': student.id, 'name': student.name, 'email': student.email},
+        'student': {'id': student.id, 'name': student.name, 'email': student.email,
+                    'college_id': student.college_id, 'college_name': student.college_name,
+                    'department': student.department, 'department_name': student.department_name},
     }), 201
 
 @auth_bp.route('/login', methods=['POST'])
