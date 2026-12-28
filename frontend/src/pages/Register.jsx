@@ -201,20 +201,21 @@ function Register() {
                   </div>
                 </div>
                 <div className="row g-2 mb-3">
-                  <div className="col-4">
+                  <div className="col-12 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Department</label>
                     <select name="department" className="form-select" value={form.department} onChange={handleChange} disabled={!form.college_id}
                       style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }}>
-                      <option value="" style={{ color: '#111827' }}>{form.college_id ? 'Select department (optional)' : 'Select college first'}</option>
+                      <option value="" style={{ color: '#111827' }}>{form.college_id ? 'Select dept (optional)' : 'Select college first'}</option>
                       {departmentOptions.map((d) => <option key={d} value={d} style={{ color: '#111827' }}>{d}</option>)}
                     </select>
+                    {!form.college_id && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>Select college above first</div>}
                   </div>
-                  <div className="col-4">
+                  <div className="col-6 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Year</label>
                     <input type="text" name="year" className="form-control" value={form.year} onChange={handleChange} placeholder="e.g. 3"
                       style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }} />
                   </div>
-                  <div className="col-4">
+                  <div className="col-6 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Section</label>
                     <input type="text" name="section" className="form-control" value={form.section} onChange={handleChange} placeholder="e.g. A"
                       style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }} />
