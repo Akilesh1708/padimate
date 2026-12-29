@@ -24,10 +24,9 @@ const subjectIcons = {
 };
 
 const DIFFICULTY_CATEGORIES = ['logical reasoning', 'quantitative aptitude', 'verbal ability'];
-const DIFFICULTY_LEVELS = [
+const DIFFICULTY_OPTIONS = [
   { id: 'easy', label: 'Easy' },
-  { id: 'medium', label: 'Medium' },
-  { id: 'hard', label: 'Hard' },
+  { id: 'medium_difficult', label: 'Medium & Difficult' },
 ];
 
 function QuizList() {
@@ -155,11 +154,11 @@ function QuizList() {
                       <div className="mt-3">
                         <div className="small fw-semibold mb-1" style={{ color: '#374151' }}>Select Difficulty Level</div>
                         <div className="d-flex gap-2">
-                          {DIFFICULTY_LEVELS.map((lvl) => {
-                            const counts = quiz.difficulty_counts || {};
+                          {DIFFICULTY_OPTIONS.map((lvl) => {
+                            const counts = quiz.difficulty_options || {};
                             const count = counts[lvl.id] ?? null;
                             const insufficient = count !== null && count < 30;
-                            const active = (difficultyByQuiz[quiz.id] || 'medium') === lvl.id;
+                            const active = (difficultyByQuiz[quiz.id] || 'medium_difficult') === lvl.id;
                             return (
                               <button key={lvl.id} type="button"
                                 className="btn btn-sm flex-fill"
@@ -183,7 +182,7 @@ function QuizList() {
                         state: {
                           quizTitle: quiz.title,
                           difficulty: DIFFICULTY_CATEGORIES.includes((quiz.title || '').trim().toLowerCase())
-                            ? (difficultyByQuiz[quiz.id] || 'medium') : undefined,
+                            ? (difficultyByQuiz[quiz.id] || 'medium_difficult') : undefined,
                         },
                       })}>
                       Start Assessment <i className="bi bi-arrows-fullscreen ms-1"></i>

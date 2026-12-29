@@ -41,8 +41,11 @@ function TakeQuiz() {
   const [prepareState, setPrepareState] = useState('idle'); // idle | loading | ready | failed
   const difficulty = (() => {
     const d = String(location.state?.difficulty || '').trim().toLowerCase();
-    return ['easy', 'medium', 'hard'].includes(d) ? d : null;
+    if (d === 'easy') return 'easy';
+    if (['medium_difficult', 'medium & difficult', 'medium and difficult', 'medium', 'hard'].includes(d)) return 'medium_difficult';
+    return null;
   })();
+  const difficultyLabel = difficulty === 'easy' ? 'Easy' : difficulty === 'medium_difficult' ? 'Medium & Difficult' : null;
   const difficultyParams = difficulty ? { difficulty } : {};
 
   const startedAtRef = useRef(null);
@@ -144,7 +147,7 @@ function TakeQuiz() {
       .then((res) => { preparedRef.current = res.data; setPrepareState('ready'); })
       .catch((err) => {
         setPrepareState('failed');
-        if (err?.response?.status === 400 && err.response.data?.insufficient_questions) {
+        if (err?.response?.status === 400 && (err.response.data?.insufficient_questions || err.response.data?.no_new_questions)) {
           setLoadError(err.response.data.error);
         }
       });
@@ -411,7 +414,7 @@ function TakeQuiz() {
               <i className="bi bi-shield-lock" style={{ fontSize: 44, color: '#4F46E5' }}></i>
               <h4 className="fw-bold mt-3 mb-2">{readyTitle || 'Quiz Assessment'}</h4>
               <p className="text-muted mb-4" style={{ fontSize: 13 }}>
-                {'30 questions \u2022 40 minutes \u2022 Full-screen mode \u2022 No repeat questions' + (difficulty ? ` \u2022 ${difficulty.charAt(0).toUpperCase() + difficulty.slice(1)} level` : '')}
+                {'30 questions \u2022 40 minutes \u2022 Full-screen mode \u2022 No repeat questions' + (difficultyLabel ? ` \u2022 ${difficultyLabel} level` : '')}
               </p>
               <h6 className="fw-bold text-start mb-2" style={{ fontSize: 14 }}>Quiz Instructions</h6>
               <ul className="text-start mb-4" style={{ fontSize: 13, color: '#4b5563', lineHeight: 1.8 }}>
