@@ -269,6 +269,9 @@ class QuizAttempt(db.Model):
     student_id = db.Column(db.Integer, db.ForeignKey('students.id'), nullable=False, index=True)
     quiz_id = db.Column(db.Integer, db.ForeignKey('quizzes.id'), nullable=False, index=True)
     category = db.Column(db.String(100))
+    difficulty = db.Column(db.String(20))  # selected level (easy|medium|hard); null = legacy mixed pool
+    # Per-question displayed-option order: {str(question_id): [orig letters in display order]}
+    option_orders = db.Column(db.JSON)
     question_ids = db.Column(db.JSON, nullable=False)
     status = db.Column(db.String(20), default='in_progress', index=True)  # in_progress | submitted | malpractice
     result_id = db.Column(db.Integer, db.ForeignKey('results.id'))

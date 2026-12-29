@@ -125,6 +125,21 @@ def create_app():
         except Exception:
             db.session.rollback()
 
+        try:
+            qcols = {c['name'] for c in db.inspect(db.engine).get_columns('quiz_attempts')}
+            for _col, _ddl in (
+                ('difficulty', "ALTER TABLE quiz_attempts ADD COLUMN difficulty VARCHAR(20)"),
+                ('option_orders', "ALTER TABLE quiz_attempts ADD COLUMN option_orders JSON"),
+            ):
+                if _col not in qcols:
+                    try:
+                        db.session.execute(text(_ddl))
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+        except Exception:
+            db.session.rollback()
+
     @app.route('/api/health')
     def health_check():
         return jsonify({'status': 'healthy', 'message': 'PadiMate API is running'})

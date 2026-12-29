@@ -39,6 +39,11 @@ function TakeQuiz() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [agreed, setAgreed] = useState(false); // instructions checkbox gate
   const [prepareState, setPrepareState] = useState('idle'); // idle | loading | ready | failed
+  const difficulty = (() => {
+    const d = String(location.state?.difficulty || '').trim().toLowerCase();
+    return ['easy', 'medium', 'hard'].includes(d) ? d : null;
+  })();
+  const difficultyParams = difficulty ? { difficulty } : {};
 
   const startedAtRef = useRef(null);
   const submittingRef = useRef(false);
@@ -121,9 +126,9 @@ function TakeQuiz() {
   // Direct load (creates/starts the attempt server-side). Used as fallback
   // when pre-preparation has not finished or failed.
   const loadAttempt = useCallback(async () => {
-    const res = await quizAPI.getById(id, { timeout: 300000 });
+    const res = await quizAPI.getById(id, { params: difficultyParams, timeout: 300000 });
     return applyAttemptData(res.data);
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, difficulty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- Pre-prepare on mount: reserve 30 unseen questions while the user
   // reads the instructions. The server attempt stays 'prepared' (timer not
@@ -135,9 +140,14 @@ function TakeQuiz() {
     if (prepareStartedRef.current) return;
     prepareStartedRef.current = true;
     setPrepareState('loading');
-    preparePromiseRef.current = quizAPI.getById(id, { params: { prepare: 1 }, timeout: 300000 })
+    preparePromiseRef.current = quizAPI.getById(id, { params: { prepare: 1, ...difficultyParams }, timeout: 300000 })
       .then((res) => { preparedRef.current = res.data; setPrepareState('ready'); })
-      .catch(() => setPrepareState('failed'));
+      .catch((err) => {
+        setPrepareState('failed');
+        if (err?.response?.status === 400 && err.response.data?.insufficient_questions) {
+          setLoadError(err.response.data.error);
+        }
+      });
   }, [id]);
 
   const startingRef = useRef(false);
@@ -401,7 +411,7 @@ function TakeQuiz() {
               <i className="bi bi-shield-lock" style={{ fontSize: 44, color: '#4F46E5' }}></i>
               <h4 className="fw-bold mt-3 mb-2">{readyTitle || 'Quiz Assessment'}</h4>
               <p className="text-muted mb-4" style={{ fontSize: 13 }}>
-                30 questions &bull; 40 minutes &bull; Full-screen mode &bull; No repeat questions
+                {'30 questions \u2022 40 minutes \u2022 Full-screen mode \u2022 No repeat questions' + (difficulty ? ` \u2022 ${difficulty.charAt(0).toUpperCase() + difficulty.slice(1)} level` : '')}
               </p>
               <h6 className="fw-bold text-start mb-2" style={{ fontSize: 14 }}>Quiz Instructions</h6>
               <ul className="text-start mb-4" style={{ fontSize: 13, color: '#4b5563', lineHeight: 1.8 }}>

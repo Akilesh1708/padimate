@@ -23,12 +23,20 @@ const subjectIcons = {
   'reasoning': 'bi-puzzle',
 };
 
+const DIFFICULTY_CATEGORIES = ['logical reasoning', 'quantitative aptitude', 'verbal ability'];
+const DIFFICULTY_LEVELS = [
+  { id: 'easy', label: 'Easy' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'hard', label: 'Hard' },
+];
+
 function QuizList() {
   const navigate = useNavigate();
   const [quizzes, setQuizzes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [difficultyByQuiz, setDifficultyByQuiz] = useState({});
 
   useEffect(() => {
     let cancelled = false;
@@ -143,8 +151,41 @@ function QuizList() {
                         </span>
                       </div>
                     </div>
+                    {DIFFICULTY_CATEGORIES.includes((quiz.title || '').trim().toLowerCase()) && (
+                      <div className="mt-3">
+                        <div className="small fw-semibold mb-1" style={{ color: '#374151' }}>Select Difficulty Level</div>
+                        <div className="d-flex gap-2">
+                          {DIFFICULTY_LEVELS.map((lvl) => {
+                            const counts = quiz.difficulty_counts || {};
+                            const count = counts[lvl.id] ?? null;
+                            const insufficient = count !== null && count < 30;
+                            const active = (difficultyByQuiz[quiz.id] || 'medium') === lvl.id;
+                            return (
+                              <button key={lvl.id} type="button"
+                                className="btn btn-sm flex-fill"
+                                style={{
+                                  borderRadius: 8, fontSize: 12, fontWeight: 600,
+                                  background: active ? '#4F46E5' : '#eef2ff', color: active ? '#fff' : '#4338ca',
+                                  border: '1px solid #c7d2fe',
+                                }}
+                                onClick={() => { setDifficultyByQuiz((p) => ({ ...p, [quiz.id]: lvl.id })); }}
+                                onDoubleClick={() => navigate(`/quiz/${quiz.id}`, { state: { quizTitle: quiz.title, difficulty: lvl.id } })}>
+                                {lvl.label}{count !== null ? ` (${count})` : ''}
+                                {insufficient && <span className="d-block" style={{ fontSize: 9, fontWeight: 400 }}>&lt;30 questions</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <button className="btn w-100 mt-3" style={{ background: 'linear-gradient(135deg, #4F46E5, #7C3AED)', border: 'none', color: '#fff', borderRadius: 10, fontSize: 13, padding: '10px 16px' }}
-                      onClick={() => navigate(`/quiz/${quiz.id}`, { state: { quizTitle: quiz.title } })}>
+                      onClick={() => navigate(`/quiz/${quiz.id}`, {
+                        state: {
+                          quizTitle: quiz.title,
+                          difficulty: DIFFICULTY_CATEGORIES.includes((quiz.title || '').trim().toLowerCase())
+                            ? (difficultyByQuiz[quiz.id] || 'medium') : undefined,
+                        },
+                      })}>
                       Start Assessment <i className="bi bi-arrows-fullscreen ms-1"></i>
                     </button>
                   </div>

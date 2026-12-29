@@ -117,11 +117,43 @@ def _category_quiz_ids(quiz):
     return [quiz.id]
 
 
-def _serialize_question(q):
+DIFFICULTY_LEVELS = ('easy', 'medium', 'hard')
+
+
+def _normalize_difficulty(value):
+    """Canonical difficulty key ('easy'|'medium'|'hard') or None when the
+    value is blank/unknown. Case/space-insensitive; never guesses."""
+    v = str(value or '').strip().lower()
+    return v if v in DIFFICULTY_LEVELS else None
+
+
+def _difficulty_pool(quiz):
+    """Per-quiz pools by difficulty: {level: [Question]} for this quiz
+    only (no cross-quiz/category mixing when a level is selected)."""
+    pool = Question.query.filter_by(quiz_id=quiz.id).all()
+    return {lvl: [q for q in pool if _normalize_difficulty(q.difficulty) == lvl]
+            for lvl in DIFFICULTY_LEVELS}
+
+
+def _shuffle_options(question):
+    """One random display order of the original option letters."""
+    letters = ['A', 'B', 'C', 'D']
+    random.shuffle(letters)
+    return letters
+
+
+def _serialize_question(q, display_order=None):
+    """Serialize with options in the attempt's display order; the letters
+    A-D in the payload always refer to display positions."""
+    orig = {'A': q.option_a, 'B': q.option_b, 'C': q.option_c, 'D': q.option_d}
+    order = display_order if display_order and len(display_order) == 4 else ['A', 'B', 'C', 'D']
+    options = {}
+    for pos, letter in enumerate('ABCD'):
+        options[letter] = orig.get(order[pos], '')
     return {
         'id': q.id,
         'question_text': q.question_text,
-        'options': {'A': q.option_a, 'B': q.option_b, 'C': q.option_c, 'D': q.option_d},
+        'options': options,
         'topic': q.topic,
         'subtopic': q.subtopic,
         'difficulty': q.difficulty,
@@ -132,31 +164,38 @@ def _serialize_question(q):
 @quiz_bp.route('/all', methods=['GET'])
 def get_all_quizzes():
     quizzes = Quiz.query.all()
-    return jsonify([{
-        'id': q.id,
-        'title': q.title,
-        'description': q.description,
-        # Every attempt is exactly 30 questions in 40 minutes.
-        'time_limit': QUIZ_TIME_LIMIT_MINUTES,
-        'attempt_question_count': QUESTIONS_PER_ATTEMPT,
-        'difficulty': q.difficulty or 'medium',
-        'category': q.category,
-        'is_adaptive': q.is_adaptive,
-        'questions_count': len(q.questions),
-        'created_at': q.created_at.isoformat()
-    } for q in quizzes]), 200
+    out = []
+    for q in quizzes:
+        pools = _difficulty_pool(q)
+        out.append({
+            'id': q.id,
+            'title': q.title,
+            'description': q.description,
+            # Every attempt is exactly 30 questions in 40 minutes.
+            'time_limit': QUIZ_TIME_LIMIT_MINUTES,
+            'attempt_question_count': QUESTIONS_PER_ATTEMPT,
+            'difficulty': q.difficulty or 'medium',
+            'category': q.category,
+            'is_adaptive': q.is_adaptive,
+            'questions_count': len(q.questions),
+            # Available questions per difficulty level for this quiz.
+            'difficulty_counts': {lvl: len(pools[lvl]) for lvl in DIFFICULTY_LEVELS},
+            'created_at': q.created_at.isoformat()
+        })
+    return jsonify(out), 200
 
 
 def _normalized_question_text(text):
     return re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9 ]', '', str(text or '').lower())).strip()
 
 
-def _find_resumable_attempt(student_id, quiz_id):
-    candidates = (QuizAttempt.query
-                  .filter_by(student_id=student_id, quiz_id=quiz_id)
-                  .filter(QuizAttempt.status.in_(['in_progress', 'malpractice', 'prepared']))
-                  .order_by(QuizAttempt.id.desc())
-                  .all())
+def _find_resumable_attempt(student_id, quiz_id, difficulty=None):
+    query = (QuizAttempt.query
+             .filter_by(student_id=student_id, quiz_id=quiz_id)
+             .filter(QuizAttempt.status.in_(['in_progress', 'malpractice', 'prepared'])))
+    if difficulty:
+        query = query.filter(QuizAttempt.difficulty == difficulty)
+    candidates = query.order_by(QuizAttempt.id.desc()).all()
     # Expire stale 'prepared' attempts (never begun): their questions were
     # never marked attempted, so a fresh prepare may reuse them safely.
     stale_cutoff = datetime.utcnow() - timedelta(minutes=30)
@@ -173,6 +212,28 @@ def _find_resumable_attempt(student_id, quiz_id):
     if changed:
         db.session.commit()
     return None
+
+
+def _displayed_correct_letter(question, option_orders):
+    """Displayed letter (position in the shuffled order) of the correct
+    option. Legacy attempts without stored orders display A-D as-is.
+    Legacy rows with a blank stored correct_option have no correct
+    letter (''), so they can never be scored as correct."""
+    orig_correct = str(question.correct_option or '').strip().upper()
+    if orig_correct not in ('A', 'B', 'C', 'D'):
+        return ''
+    order = (option_orders or {}).get(str(question.id))
+    if not order or len(order) != 4 or orig_correct not in order:
+        return orig_correct
+    return 'ABCD'[order.index(orig_correct)]
+
+
+def _difficulty_attempted_ids(student_id, pool_ids):
+    """IDs from this difficulty pool the student has already seen in
+    submitted attempts (any quiz), via the attempted-questions table."""
+    if not pool_ids:
+        return set()
+    return _attempted_question_ids(student_id, set(pool_ids), None)
 
 
 def _reserved_question_ids(student_id, category_quiz_ids):
@@ -205,13 +266,14 @@ def _terminate_if_disqualified(attempt):
 
 
 def _attempt_payload(quiz, attempt, questions, resumed, generated_count=0):
+    orders = attempt.option_orders or {}
     return {
         'id': quiz.id,
         'title': quiz.title,
         'description': quiz.description,
         'time_limit': QUIZ_TIME_LIMIT_MINUTES,
         'attempt_question_count': QUESTIONS_PER_ATTEMPT,
-        'difficulty': quiz.difficulty or 'medium',
+        'difficulty': attempt.difficulty or quiz.difficulty or 'medium',
         'category': quiz.category,
         'is_adaptive': quiz.is_adaptive,
         'attempt_id': attempt.id,
@@ -221,7 +283,7 @@ def _attempt_payload(quiz, attempt, questions, resumed, generated_count=0):
         'violation_count': attempt.violation_count or 0,
         'max_violations': MAX_VIOLATIONS,
         'started_at': attempt.started_at.isoformat() if attempt.started_at else None,
-        'questions': [_serialize_question(q) for q in questions],
+        'questions': [_serialize_question(q, orders.get(str(q.id))) for q in questions],
     }
 
 
@@ -515,6 +577,59 @@ def get_quiz(quiz_id):
     if not student_id:
         return jsonify({'error': 'Please login to start a quiz'}), 401
     prepare_only = request.args.get('prepare') in ('1', 'true', 'yes')
+    difficulty = _normalize_difficulty(request.args.get('difficulty'))
+
+    # ---- Difficulty-selected attempt (this quiz only, separate pool) ----
+    # No AI generation on this path: if the level has fewer than 30
+    # questions in total, return a clear message instead of silently
+    # repeating questions or borrowing from another difficulty.
+    if difficulty:
+        attempt = _find_resumable_attempt(student_id, quiz_id, difficulty=difficulty)
+        if attempt:
+            _terminate_if_disqualified(attempt)
+            by_id = {q.id: q for q in Question.query.filter(Question.id.in_(attempt.question_ids or [])).all()}
+            questions = [by_id[qid] for qid in (attempt.question_ids or []) if qid in by_id]
+            return jsonify(_attempt_payload(quiz, attempt, questions, resumed=True)), 200
+
+        pool = _difficulty_pool(quiz)[difficulty]
+        pool_ids = {q.id for q in pool}
+        if len(pool) < QUESTIONS_PER_ATTEMPT:
+            return jsonify({
+                'error': (f'Not enough {difficulty.capitalize()} questions are available for '
+                          f'{quiz.title} yet ({len(pool)} available, {QUESTIONS_PER_ATTEMPT} needed). '
+                          'Please choose another difficulty level.'),
+                'insufficient_questions': True,
+                'available_questions': len(pool),
+                'required_questions': QUESTIONS_PER_ATTEMPT,
+                'difficulty': difficulty,
+            }), 400
+
+        attempted_ids = _difficulty_attempted_ids(student_id, pool_ids)
+        unseen = [q for q in pool if q.id not in attempted_ids]
+        # New randomized cycle once the unseen pool is exhausted.
+        source = unseen if len(unseen) >= QUESTIONS_PER_ATTEMPT else pool
+        with _GENERATION_LOCK:
+            attempt = _find_resumable_attempt(student_id, quiz_id, difficulty=difficulty)
+            if attempt:
+                by_id = {q.id: q for q in Question.query.filter(Question.id.in_(attempt.question_ids or [])).all()}
+                questions = [by_id[qid] for qid in (attempt.question_ids or []) if qid in by_id]
+                return jsonify(_attempt_payload(quiz, attempt, questions, resumed=True)), 200
+            selected = random.sample(source, QUESTIONS_PER_ATTEMPT)
+            attempt = QuizAttempt(
+                student_id=student_id,
+                quiz_id=quiz.id,
+                category=quiz.category,
+                difficulty=difficulty,
+                option_orders={str(q.id): _shuffle_options(q) for q in selected},
+                question_ids=[q.id for q in selected],
+                status='prepared' if prepare_only else 'in_progress',
+            )
+            db.session.add(attempt)
+            db.session.commit()
+            if prepare_only:
+                attempt.started_at = None
+                db.session.commit()
+        return jsonify(_attempt_payload(quiz, attempt, selected, resumed=False)), 200
 
     # Resume an in-progress/prepared attempt: refreshing / relogging in
     # returns the SAME questions, so the no-repeat rule cannot be bypassed.
@@ -779,6 +894,7 @@ def submit_quiz(quiz_id):
 
     by_id = {q.id: q for q in Question.query.filter(Question.id.in_(attempt.question_ids or [])).all()}
     questions = [by_id[qid] for qid in (attempt.question_ids or []) if qid in by_id]
+    option_orders = attempt.option_orders or {}
     total = len(questions)
     if total == 0:
         return jsonify({'error': 'This attempt has no valid questions'}), 400
@@ -795,7 +911,7 @@ def submit_quiz(quiz_id):
             user_answer = None
             unanswered += 1
             is_correct = False
-        elif user_answer == question.correct_option:
+        elif _displayed_correct_letter(question, option_orders) == user_answer:
             correct += 1
             is_correct = True
         else:
