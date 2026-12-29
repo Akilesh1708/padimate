@@ -216,6 +216,31 @@ def _find_resumable_attempt(student_id, quiz_id, difficulty=None):
     return None
 
 
+# Quizzes using the fixed 10 Easy + 10 Medium + 10 Hard distribution.
+# (Matched by title, case-insensitive; other quizzes keep legacy flow.)
+DISTRIBUTION_TITLES = {'logical reasoning', 'quantitative aptitude', 'verbal ability'}
+DISTRIBUTION_PER_LEVEL = 10
+
+
+def _uses_distribution(quiz):
+    return str(quiz.title or '').strip().lower() in DISTRIBUTION_TITLES
+
+
+def _generate_for_level(quiz, level, needed, existing_norm, deadline):
+    """Generate `needed` new original questions at one difficulty level,
+    reusing the existing AI generator with a level-specific topic hint."""
+    if needed <= 0:
+        return []
+    topics = sorted({q.topic for q in quiz.questions if q.topic}) or [quiz.title]
+    hint_quiz = quiz
+    # _generate_unique_questions prompts with quiz.title; level is encoded
+    # via the topic hint so candidates come back at the wanted level and
+    # are filtered by their returned difficulty at save/validation time.
+    return _generate_unique_questions(
+        hint_quiz, needed, existing_norm,
+        [f'{t} ({level} level)' for t in topics], deadline=deadline)
+
+
 def _displayed_correct_letter(question, option_orders):
     """Displayed letter (position in the shuffled order) of the correct
     option. Legacy attempts without stored orders display A-D as-is.
@@ -571,6 +596,116 @@ def get_quiz(quiz_id):
     if not student_id:
         return jsonify({'error': 'Please login to start a quiz'}), 401
     prepare_only = request.args.get('prepare') in ('1', 'true', 'yes')
+
+    # ---- Fixed distribution attempt: 10 Easy + 10 Medium + 10 Hard ----
+    # Applies to Logical Reasoning / Quantitative Aptitude / Verbal
+    # Ability only (per-quiz pools). Strict no-repeat via the permanent
+    # UserAttemptedQuestion history across all levels; never recycles.
+    # Short levels are topped up by generating original questions
+    # (existing AI generator); if generation cannot fill a level, a
+    # clear insufficient-questions message is returned instead.
+    if _uses_distribution(quiz):
+        attempt = _find_resumable_attempt(student_id, quiz_id)
+        if attempt:
+            _terminate_if_disqualified(attempt)
+            by_id = {q.id: q for q in Question.query.filter(Question.id.in_(attempt.question_ids or [])).all()}
+            questions = [by_id[qid] for qid in (attempt.question_ids or []) if qid in by_id]
+            return jsonify(_attempt_payload(quiz, attempt, questions, resumed=True)), 200
+
+        deadline = time.time() + 150
+        generated_total = 0
+        for _cycle in range(4):
+            pools = _difficulty_pool(quiz)
+            pool_ids = {q.id for q in Question.query.filter_by(quiz_id=quiz.id).all()}
+            attempted_ids = _attempted_question_ids(student_id, pool_ids, [quiz.id])
+            reserved_ids = _reserved_question_ids(student_id, [quiz.id])
+            excluded = attempted_ids | reserved_ids
+            unseen_by_level = {
+                lvl: [q for q in pools[lvl] if q.id not in excluded]
+                for lvl in DIFFICULTY_LEVELS
+            }
+            short = {lvl: DISTRIBUTION_PER_LEVEL - len(unseen_by_level[lvl])
+                     for lvl in DIFFICULTY_LEVELS if len(unseen_by_level[lvl]) < DISTRIBUTION_PER_LEVEL}
+            if not short:
+                with _GENERATION_LOCK:
+                    attempt = _find_resumable_attempt(student_id, quiz_id)
+                    if attempt:
+                        by_id = {q.id: q for q in Question.query.filter(Question.id.in_(attempt.question_ids or [])).all()}
+                        questions = [by_id[qid] for qid in (attempt.question_ids or []) if qid in by_id]
+                        return jsonify(_attempt_payload(quiz, attempt, questions, resumed=True, generated_count=generated_total)), 200
+                    pools_now = _difficulty_pool(quiz)
+                    unseen_now = {
+                        lvl: [q for q in pools_now[lvl] if q.id not in excluded]
+                        for lvl in DIFFICULTY_LEVELS
+                    }
+                    if all(len(unseen_now[lvl]) >= DISTRIBUTION_PER_LEVEL for lvl in DIFFICULTY_LEVELS):
+                        selected = []
+                        for lvl in DIFFICULTY_LEVELS:
+                            selected.extend(random.sample(unseen_now[lvl], DISTRIBUTION_PER_LEVEL))
+                        random.shuffle(selected)
+                        attempt = QuizAttempt(
+                            student_id=student_id,
+                            quiz_id=quiz.id,
+                            category=quiz.category,
+                            difficulty='mixed_10_10_10',
+                            option_orders={str(q.id): _shuffle_options(q) for q in selected},
+                            question_ids=[q.id for q in selected],
+                            status='prepared' if prepare_only else 'in_progress',
+                        )
+                        db.session.add(attempt)
+                        db.session.commit()
+                        if prepare_only:
+                            attempt.started_at = None
+                            db.session.commit()
+                if attempt:
+                    return jsonify(_attempt_payload(quiz, attempt, selected, resumed=False, generated_count=generated_total)), 200
+                continue
+
+            # Top up short levels with newly generated original questions.
+            if time.time() >= deadline:
+                break
+            existing_norm = {_normalized_question_text(q.question_text)
+                             for lvl in DIFFICULTY_LEVELS for q in pools[lvl]}
+            # Never generate more than is needed to reach 30 unseen per level.
+            any_saved = False
+            for lvl, need in short.items():
+                if time.time() >= deadline:
+                    break
+                try:
+                    candidates = _generate_for_level(quiz, lvl, need, existing_norm, deadline)
+                except Exception:
+                    db.session.rollback()
+                    candidates = []
+                if not candidates:
+                    continue
+                # Keep only candidates validated at the requested level.
+                level_candidates = [c for c in candidates
+                                    if _normalize_difficulty(c.get('difficulty')) == lvl]
+                if not level_candidates:
+                    continue
+                with _GENERATION_LOCK:
+                    saved = _save_generated_questions(quiz, level_candidates)
+                    generated_total += len(saved)
+                    if saved:
+                        any_saved = True
+            if not any_saved:
+                break
+
+        pools = _difficulty_pool(quiz)
+        pool_ids = {q.id for q in Question.query.filter_by(quiz_id=quiz.id).all()}
+        attempted_ids = _attempted_question_ids(student_id, pool_ids, [quiz.id])
+        details = []
+        for lvl in DIFFICULTY_LEVELS:
+            total_lvl = len(pools[lvl])
+            unseen_lvl = len([q for q in pools[lvl] if q.id not in attempted_ids])
+            details.append(f'{lvl.capitalize()}: {unseen_lvl} unseen of {total_lvl} available')
+        return jsonify({
+            'error': ('Not enough new questions are available for ' + quiz.title +
+                      ' to start a 30-question quiz (10 Easy, 10 Medium, 10 Hard). ' +
+                      '; '.join(details) + '. Questions already attempted are never repeated.'),
+            'insufficient_questions': True,
+            'distribution': {'easy': DISTRIBUTION_PER_LEVEL, 'medium': DISTRIBUTION_PER_LEVEL, 'hard': DISTRIBUTION_PER_LEVEL},
+        }), 400
 
     # Resume an in-progress/prepared attempt: refreshing / relogging in
     # returns the SAME questions, so the no-repeat rule cannot be bypassed.
