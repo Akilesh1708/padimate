@@ -127,40 +127,7 @@ def _normalize_difficulty(value):
     return v if v in DIFFICULTY_LEVELS else None
 
 
-# Student-facing options: Easy (easy only) and Medium & Difficult
-# (medium + hard mixed). Stored attempt difficulty uses these option ids.
-DIFFICULTY_OPTIONS = ('easy', 'medium_difficult')
-_OPTION_ALIASES = {
-    'easy': 'easy',
-    'medium_difficult': 'medium_difficult',
-    'medium & difficult': 'medium_difficult',
-    'medium and difficult': 'medium_difficult',
-    'medium+hard': 'medium_difficult',
-    'medium_hard': 'medium_difficult',
-    # Legacy single-level requests map onto the mixed option so old
-    # links/bookmarks still behave (medium/hard both -> the mixed pool).
-    'medium': 'medium_difficult',
-    'hard': 'medium_difficult',
-}
 
-
-def _normalize_difficulty_option(value):
-    """Canonical student-facing difficulty option or None."""
-    v = str(value or '').strip().lower()
-    return _OPTION_ALIASES.get(v)
-
-
-def _option_pool(pools, option):
-    """Questions for an option: easy only, or medium+hard combined."""
-    if option == 'easy':
-        return list(pools.get('easy', []))
-    if option == 'medium_difficult':
-        return list(pools.get('medium', [])) + list(pools.get('hard', []))
-    return []
-
-
-def _option_label(option):
-    return 'Easy' if option == 'easy' else 'Medium & Difficult'
 
 
 def _difficulty_pool(quiz):
@@ -214,12 +181,7 @@ def get_all_quizzes():
             'category': q.category,
             'is_adaptive': q.is_adaptive,
             'questions_count': len(q.questions),
-            # Available questions per difficulty level + student options.
             'difficulty_counts': {lvl: len(pools[lvl]) for lvl in DIFFICULTY_LEVELS},
-            'difficulty_options': {
-                'easy': len(pools['easy']),
-                'medium_difficult': len(pools['medium']) + len(pools['hard']),
-            },
             'created_at': q.created_at.isoformat()
         })
     return jsonify(out), 200
@@ -266,14 +228,6 @@ def _displayed_correct_letter(question, option_orders):
     if not order or len(order) != 4 or orig_correct not in order:
         return orig_correct
     return 'ABCD'[order.index(orig_correct)]
-
-
-def _difficulty_attempted_ids(student_id, pool_ids):
-    """IDs from this difficulty pool the student has already seen in
-    submitted attempts (any quiz), via the attempted-questions table."""
-    if not pool_ids:
-        return set()
-    return _attempted_question_ids(student_id, set(pool_ids), None)
 
 
 def _reserved_question_ids(student_id, category_quiz_ids):
@@ -617,78 +571,6 @@ def get_quiz(quiz_id):
     if not student_id:
         return jsonify({'error': 'Please login to start a quiz'}), 401
     prepare_only = request.args.get('prepare') in ('1', 'true', 'yes')
-    difficulty = _normalize_difficulty_option(request.args.get('difficulty'))
-
-    # ---- Difficulty-selected attempt (this quiz only, strict no-repeat) ----
-    # Options: Easy = easy only; Medium & Difficult = medium+hard mixed.
-    # Permanent per-student question history (UserAttemptedQuestion, DB)
-    # applies across BOTH options: a question ever attempted in this quiz
-    # is never served again, whatever the option. No generation/cycling on
-    # this path: fewer than 30 unseen questions -> clear message, never a
-    # silent repeat or a borrow from another difficulty.
-    if difficulty:
-        pools = _difficulty_pool(quiz)
-        pool = _option_pool(pools, difficulty)
-        pool_ids = {q.id for q in pool}
-        label = _option_label(difficulty)
-
-        attempt = _find_resumable_attempt(student_id, quiz_id, difficulty=difficulty)
-        if attempt:
-            _terminate_if_disqualified(attempt)
-            by_id = {q.id: q for q in Question.query.filter(Question.id.in_(attempt.question_ids or [])).all()}
-            questions = [by_id[qid] for qid in (attempt.question_ids or []) if qid in by_id]
-            return jsonify(_attempt_payload(quiz, attempt, questions, resumed=True)), 200
-
-        if len(pool) < QUESTIONS_PER_ATTEMPT:
-            return jsonify({
-                'error': (f'Not enough {label} questions are available for '
-                          f'{quiz.title} yet ({len(pool)} available, {QUESTIONS_PER_ATTEMPT} needed). '
-                          'Please choose another difficulty level.'),
-                'insufficient_questions': True,
-                'available_questions': len(pool),
-                'required_questions': QUESTIONS_PER_ATTEMPT,
-                'difficulty': difficulty,
-                'difficulty_label': label,
-            }), 400
-
-        attempted_ids = _difficulty_attempted_ids(student_id, pool_ids)
-        unseen = [q for q in pool if q.id not in attempted_ids]
-        if len(unseen) < QUESTIONS_PER_ATTEMPT:
-            return jsonify({
-                'error': (f'No new {label} questions are available for {quiz.title}. '
-                          'You have already attempted all available questions in this category.'),
-                'no_new_questions': True,
-                'insufficient_questions': True,
-                'available_questions': len(unseen),
-                'required_questions': QUESTIONS_PER_ATTEMPT,
-                'total_questions': len(pool),
-                'attempted_questions': len(pool) - len(unseen),
-                'difficulty': difficulty,
-                'difficulty_label': label,
-            }), 400
-
-        with _GENERATION_LOCK:
-            attempt = _find_resumable_attempt(student_id, quiz_id, difficulty=difficulty)
-            if attempt:
-                by_id = {q.id: q for q in Question.query.filter(Question.id.in_(attempt.question_ids or [])).all()}
-                questions = [by_id[qid] for qid in (attempt.question_ids or []) if qid in by_id]
-                return jsonify(_attempt_payload(quiz, attempt, questions, resumed=True)), 200
-            selected = random.sample(unseen, QUESTIONS_PER_ATTEMPT)
-            attempt = QuizAttempt(
-                student_id=student_id,
-                quiz_id=quiz.id,
-                category=quiz.category,
-                difficulty=difficulty,
-                option_orders={str(q.id): _shuffle_options(q) for q in selected},
-                question_ids=[q.id for q in selected],
-                status='prepared' if prepare_only else 'in_progress',
-            )
-            db.session.add(attempt)
-            db.session.commit()
-            if prepare_only:
-                attempt.started_at = None
-                db.session.commit()
-        return jsonify(_attempt_payload(quiz, attempt, selected, resumed=False)), 200
 
     # Resume an in-progress/prepared attempt: refreshing / relogging in
     # returns the SAME questions, so the no-repeat rule cannot be bypassed.

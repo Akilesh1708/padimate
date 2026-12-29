@@ -39,13 +39,8 @@ function TakeQuiz() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [agreed, setAgreed] = useState(false); // instructions checkbox gate
   const [prepareState, setPrepareState] = useState('idle'); // idle | loading | ready | failed
-  const difficulty = (() => {
-    const d = String(location.state?.difficulty || '').trim().toLowerCase();
-    if (d === 'easy') return 'easy';
-    if (['medium_difficult', 'medium & difficult', 'medium and difficult', 'medium', 'hard'].includes(d)) return 'medium_difficult';
-    return null;
-  })();
-  const difficultyLabel = difficulty === 'easy' ? 'Easy' : difficulty === 'medium_difficult' ? 'Medium & Difficult' : null;
+  const difficulty = null; // difficulty options removed - legacy mixed pool flow
+  const difficultyLabel = null;
   const difficultyParams = difficulty ? { difficulty } : {};
 
   const startedAtRef = useRef(null);
