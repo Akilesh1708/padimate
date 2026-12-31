@@ -117,6 +117,13 @@ def create_app():
                     db.session.commit()
                 except Exception:
                     db.session.rollback()
+            if 'department_id' not in scols:
+                try:
+                    db.session.execute(text(
+                        "ALTER TABLE students ADD COLUMN department_id INTEGER"))
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
             # Backfill display snapshots for existing college students.
             try:
                 from models import College as _College2, Student as _Student2
@@ -126,6 +133,13 @@ def create_app():
                         _s.college_name = _c.name
                     if _s.department and not _s.department_name:
                         _s.department_name = _s.department
+                    if _c and _s.department and _s.department_id is None:
+                        from models import department_key as _dk
+                        _depts = [str(d).strip() for d in (_c.departments or []) if str(d).strip()]
+                        _idx = next((i + 1 for i, d in enumerate(_depts)
+                                     if _dk(d) == _dk(_s.department)), None)
+                        if _idx:
+                            _s.department_id = _idx
                 db.session.commit()
             except Exception:
                 db.session.rollback()

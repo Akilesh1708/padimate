@@ -61,8 +61,10 @@ function ParticleBg() {
 
 function Register() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', register_number: '', college_id: '', department: '', year: '', section: '', password: '', confirmPassword: '' });
+  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', register_number: '', college_id: '', college_name: '', department: '', department_id: '', year: '', section: '', password: '', confirmPassword: '' });
   const [colleges, setColleges] = useState([]);
+  const [collegeQuery, setCollegeQuery] = useState('');
+  const [collegeOpen, setCollegeOpen] = useState(false);
 
   useEffect(() => {
     collegeAPI.publicColleges()
@@ -76,9 +78,10 @@ function Register() {
   const [showConfirm, setShowConfirm] = useState(false);
 
   const handleChange = (e) => {
-    if (e.target.name === 'college_id') {
-      // Department choices belong to the selected college - reset on change.
-      setForm({ ...form, college_id: e.target.value, department: '' });
+    if (e.target.name === 'register_number') {
+      // Roll numbers are uppercase letters/digits only.
+      const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 50);
+      setForm({ ...form, register_number: v });
     } else {
       setForm({ ...form, [e.target.name]: e.target.value });
     }
@@ -86,6 +89,31 @@ function Register() {
 
   const selectedCollege = colleges.find((c) => String(c.id) === String(form.college_id));
   const departmentOptions = selectedCollege?.departments?.length ? selectedCollege.departments : [];
+
+  // Searchable college selection: case-insensitive partial match on the
+  // typed query. Nothing is auto-selected - the student must click a result.
+  const collegeQueryNorm = collegeQuery.trim().toLowerCase();
+  const collegeMatches = !collegeQueryNorm || form.college_id
+    ? []
+    : colleges.filter((c) => (c.name || '').toLowerCase().includes(collegeQueryNorm));
+  const showCollegeResults = collegeOpen && !form.college_id && collegeQueryNorm.length > 0;
+
+  const pickCollege = (c) => {
+    // Selecting/changing college resets the department (it belongs to the college).
+    setForm((prev) => ({ ...prev, college_id: c.id, college_name: c.name, department: '', department_id: '' }));
+    setCollegeQuery(c.name);
+    setCollegeOpen(false);
+  };
+
+  const handleCollegeSearchChange = (e) => {
+    const v = e.target.value;
+    setCollegeQuery(v);
+    setCollegeOpen(true);
+    if (form.college_id) {
+      // Editing the search text after a pick clears the selection.
+      setForm((prev) => ({ ...prev, college_id: '', college_name: '', department: '', department_id: '' }));
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -107,12 +135,22 @@ function Register() {
       return;
     }
     if (!form.college_id) {
-      setError('Please select your college');
+      setError('Please search and select your college');
       setLoading(false);
       return;
     }
     if (!form.department) {
       setError('Please select your department');
+      setLoading(false);
+      return;
+    }
+    if (!form.register_number.trim()) {
+      setError('Please enter your roll number / register number');
+      setLoading(false);
+      return;
+    }
+    if (!/^[A-Z0-9]+$/.test(form.register_number.trim()) || form.register_number.trim().length < 3) {
+      setError('Roll number must be at least 3 characters using only uppercase letters and numbers');
       setLoading(false);
       return;
     }
@@ -122,7 +160,8 @@ function Register() {
         password: form.password,
         college_id: Number(form.college_id),
         department: form.department.trim(),
-        register_number: form.register_number.trim() || undefined,
+        department_id: form.department_id ? Number(form.department_id) : undefined,
+        register_number: form.register_number.trim().toUpperCase(),
         year: form.year.trim() || undefined,
         section: form.section.trim() || undefined,
       });
@@ -198,38 +237,62 @@ function Register() {
                       style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#fff', padding: '12px 16px', fontSize: 14 }} />
                   </div>
                 </div>
-                <div className="mb-3">
-                  <label className="form-label text-white-50 small fw-medium mb-1">Register Number <span style={{ color: 'rgba(255,255,255,0.45)' }}>(optional)</span></label>
-                  <div className="input-group">
-                    <span className="input-group-text" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRight: 'none', borderRadius: '12px 0 0 12px', color: '#A78BFA' }}>
-                      <i className="bi bi-card-text"></i>
-                    </span>
-                    <input type="text" name="register_number" className="form-control" value={form.register_number} onChange={handleChange} placeholder="e.g. REG001"
-                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#fff', padding: '12px 16px', fontSize: 14 }} />
-                  </div>
-                </div>
-                <div className="mb-3">
+                <div className="mb-3" style={{ position: 'relative' }}>
                   <label className="form-label text-white-50 small fw-medium mb-1">College Name</label>
                   <div className="input-group">
                     <span className="input-group-text" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRight: 'none', borderRadius: '12px 0 0 12px', color: '#A78BFA' }}>
                       <i className="bi bi-bank"></i>
                     </span>
-                    <select name="college_id" className="form-select" value={form.college_id} onChange={handleChange}
-                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#fff', padding: '12px 16px', fontSize: 14 }}>
-                      <option value="" style={{ color: '#111827' }}>Select Your College</option>
-                      {colleges.map((c) => <option key={c.id} value={c.id} style={{ color: '#111827' }}>{c.name}</option>)}
-                    </select>
+                    <input type="text" name="college_search" className="form-control" autoComplete="off"
+                      value={collegeQuery} onChange={handleCollegeSearchChange}
+                      onFocus={() => setCollegeOpen(true)}
+                      onBlur={() => setTimeout(() => setCollegeOpen(false), 180)}
+                      placeholder="Search your college..."
+                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#fff', padding: '12px 16px', fontSize: 14 }} />
+                    {form.college_id && <span className="input-group-text" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#A78BFA' }}><i className="bi bi-check-lg"></i></span>}
+                  </div>
+                  {showCollegeResults && (
+                    <div style={{
+                      position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 50,
+                      background: '#252535', border: '1px solid #45475a', borderRadius: 10,
+                      maxHeight: 220, overflowY: 'auto', boxShadow: '0 16px 40px rgba(0,0,0,.5)',
+                    }}>
+                      {collegeMatches.length === 0 ? (
+                        <div className="p-3" style={{ color: '#c9d1e3', fontSize: 13 }}>No colleges found</div>
+                      ) : collegeMatches.map((c) => (
+                        <button key={c.id} type="button"
+                          onMouseDown={(e) => { e.preventDefault(); pickCollege(c); }}
+                          className="w-100 text-start"
+                          style={{ background: 'transparent', color: '#e6edf3', border: 'none', padding: '10px 14px', fontSize: 14, cursor: 'pointer' }}>
+                          <i className="bi bi-bank me-2" style={{ color: '#A78BFA' }}></i>{c.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="mb-3">
+                  <label className="form-label text-white-50 small fw-medium mb-1">Roll Number / Register Number</label>
+                  <div className="input-group">
+                    <span className="input-group-text" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRight: 'none', borderRadius: '12px 0 0 12px', color: '#A78BFA' }}>
+                      <i className="bi bi-card-text"></i>
+                    </span>
+                    <input type="text" name="register_number" className="form-control" value={form.register_number} onChange={handleChange} placeholder="e.g. 24CB004"
+                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#fff', padding: '12px 16px', fontSize: 14, textTransform: 'uppercase' }} />
                   </div>
                 </div>
                 <div className="row g-2 mb-3">
                   <div className="col-12 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Department</label>
-                    <select name="department" className="form-select" value={form.department} onChange={handleChange} disabled={!form.college_id}
+                    <select name="department" className="form-select" value={form.department} disabled={!form.college_id}
+                      onChange={(e) => {
+                        const idx = departmentOptions.indexOf(e.target.value);
+                        setForm({ ...form, department: e.target.value, department_id: idx >= 0 ? String(idx + 1) : '' });
+                      }}
                       style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }}>
-                      <option value="" style={{ color: '#111827' }}>{form.college_id ? 'Select Your Department' : 'Select Your College'}</option>
+                      <option value="" style={{ color: '#111827' }}>{form.college_id ? 'Select Your Department' : 'Search your college...'}</option>
                       {departmentOptions.map((d) => <option key={d} value={d} style={{ color: '#111827' }}>{d}</option>)}
                     </select>
-                    {!form.college_id && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>Select your college above first</div>}
+                    {!form.college_id && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>Search and select your college above first</div>}
                   </div>
                   <div className="col-6 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Year</label>

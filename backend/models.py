@@ -23,7 +23,8 @@ class Student(db.Model):
     college_name = db.Column(db.String(200))  # display/reference snapshot at registration
     department = db.Column(db.String(100))
     department_name = db.Column(db.String(100))  # display/reference snapshot at registration
-    register_number = db.Column(db.String(50), index=True)  # optional college roll/register no.
+    department_id = db.Column(db.Integer)  # 1-based index into the college's department list
+    register_number = db.Column(db.String(50), index=True)  # college roll/register no. (required)
     year = db.Column(db.String(20))
     section = db.Column(db.String(20))
     # Password reset: only a SHA-256 hash of the token is stored.

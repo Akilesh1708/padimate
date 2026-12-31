@@ -1713,6 +1713,7 @@ def assessment_student_progress(assessment_id):
             'student_id': stu.id,
             'student_name': stu.name,
             'register_number': _student_display_reg(stu),
+            'department_id': stu.department_id,
             'email': stu.email,
             'department': stu.department or '',
             'year': stu.year or '',

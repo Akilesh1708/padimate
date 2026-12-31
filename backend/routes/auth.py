@@ -90,9 +90,21 @@ def register():
         return jsonify({'error': 'Invalid department for selected college'}), 400
     department_value = canonical_department(match) or match
 
-    register_number = (data.get('register_number') or '').strip() or None
-    if register_number and len(register_number) > 50:
-        return jsonify({'error': 'Register number is too long'}), 400
+    # Roll/Register Number: REQUIRED uppercase letters+digits (letters are
+    # normalised to uppercase); unique within the same college only.
+    import re as _re
+    register_number = (data.get('register_number') or data.get('roll_number') or '').strip().upper()
+    if not register_number:
+        return jsonify({'error': 'Please enter your roll number / register number'}), 400
+    if len(register_number) < 3 or len(register_number) > 50 or not _re.fullmatch(r'[A-Z0-9]+', register_number):
+        return jsonify({'error': 'Roll number must be 3-50 characters using only uppercase letters and numbers'}), 400
+    dup = Student.query.filter(
+        Student.college_id == college_id,
+        db.func.upper(db.func.trim(Student.register_number)) == register_number).first()
+    if dup:
+        return jsonify({'error': 'This register number is already registered in your college. '
+                                  'Please check the number or sign in if this is your account.'}), 409
+    department_id = known.index(match) + 1
 
     student = Student(
         name=full_name, email=email, phone_number=phone_number,
@@ -100,6 +112,7 @@ def register():
         college_name=college.name,
         department=department_value,
         department_name=department_value,
+        department_id=department_id,
         register_number=register_number,
         year=str(data.get('year') or '').strip() or None,
         section=str(data.get('section') or '').strip() or None,
@@ -113,6 +126,7 @@ def register():
         'student': {'id': student.id, 'name': student.name, 'email': student.email,
                     'college_id': student.college_id, 'college_name': student.college_name,
                     'department': student.department, 'department_name': student.department_name,
+                    'department_id': student.department_id,
                     'register_number': student.register_number},
     }), 201
 
@@ -142,6 +156,12 @@ def login():
             'id': student.id,
             'name': student.name,
             'email': student.email,
+            'college_id': student.college_id,
+            'college_name': student.college_name,
+            'department': student.department,
+            'department_name': student.department_name,
+            'department_id': student.department_id,
+            'register_number': student.register_number,
         }
     }), 200
 
