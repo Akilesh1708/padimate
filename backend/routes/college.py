@@ -1617,10 +1617,136 @@ def delete_assessment(assessment_id):
 
 # ---------------- Results, analytics, exports ----------------
 
+def _student_display_reg(student):
+    """Register number for display: stored value, else stable fallback."""
+    rn = (getattr(student, 'register_number', None) or '').strip() if student else ''
+    return rn or (f'STU{student.id:04d}' if student else '—')
+
+
+def _progress_summary(assessment):
+    """Live counts for one assessment from eligibility + attempt/submission
+    tables (persisted; survives refresh/relogin)."""
+    assigned = _assigned_students(assessment)
+    assigned_ids = {s.id for s in assigned}
+    subs = {s.student_id for s in CollegeAssessmentSubmission.query.filter_by(
+        assessment_id=assessment.id).all() if s.student_id in assigned_ids}
+    attempts = {a.student_id: a for a in CollegeAssessmentAttempt.query.filter_by(
+        assessment_id=assessment.id).all() if a.student_id in assigned_ids}
+    completed = len(subs)
+    disqualified = sum(1 for sid, a in attempts.items()
+                       if a.is_disqualified and sid not in subs)
+    in_progress = sum(1 for sid, a in attempts.items()
+                      if not a.is_disqualified and sid not in subs)
+    total = len(assigned)
+    return {
+        'total_students': total,
+        'completed': completed,
+        'not_started': total - completed - in_progress - disqualified,
+        'in_progress': in_progress,
+        'disqualified': disqualified,
+        'not_completed': total - completed,
+        'completion_percentage': round((completed / total * 100) if total else 0, 1),
+    }
+
+
+def _teacher_name(assessment):
+    admin = Admin.query.get(assessment.created_by) if assessment.created_by else None
+    if not admin:
+        return 'Teacher'
+    return admin.username or admin.email or 'Teacher'
+
+
+@college_bp.route('/student-progress', methods=['GET'])
+def student_progress_overview():
+    """All assessments in scope with per-assessment completion summary
+    (Teacher Name included) for the Student Progress tab."""
+    admin, role, err = _require_admin()
+    if err:
+        return err
+    scope = _scope_college_id(admin, role, request.args.get('college_id', type=int))
+    query = CollegeAssessment.query
+    if scope:
+        query = query.filter_by(college_id=scope)
+    if role == 'faculty':
+        query = query.filter_by(created_by=admin.id)
+    rows = []
+    for a in query.order_by(CollegeAssessment.created_at.desc()).all():
+        summ = _progress_summary(a)
+        rows.append({
+            'id': a.id, 'name': a.name, 'subject': a.subject or '',
+            'teacher_name': _teacher_name(a),
+            'status': a.status or 'published',
+            **summ,
+        })
+    return jsonify({'assessments': rows}), 200
+
+
+@college_bp.route('/assessments/<int:assessment_id>/student-progress', methods=['GET'])
+def assessment_student_progress(assessment_id):
+    """Student-wise progress table for one assessment (live statuses)."""
+    admin, role, err = _require_admin()
+    if err:
+        return err
+    assessment, scope_err = _own_assessment(admin, role, assessment_id)
+    if scope_err:
+        return scope_err
+    if role == 'faculty' and assessment.created_by != admin.id:
+        return _error('Faculty can view progress only for their own assessments', 403)
+    assigned = _assigned_students(assessment)
+    subs = {s.student_id: s for s in CollegeAssessmentSubmission.query.filter_by(
+        assessment_id=assessment.id).all()}
+    attempts = {a.student_id: a for a in CollegeAssessmentAttempt.query.filter_by(
+        assessment_id=assessment.id).all()}
+    rows = []
+    for stu in assigned:
+        sub = subs.get(stu.id)
+        att = attempts.get(stu.id)
+        if sub:
+            status = 'Completed'
+        elif att and att.is_disqualified:
+            status = 'Disqualified'
+        elif att:
+            status = 'In Progress'
+        else:
+            status = 'Not Started'
+        rows.append({
+            'student_id': stu.id,
+            'student_name': stu.name,
+            'register_number': _student_display_reg(stu),
+            'email': stu.email,
+            'department': stu.department or '',
+            'year': stu.year or '',
+            'section': stu.section or '',
+            'status': status,
+            'score': (sub.score if sub else None),
+            'total_marks': (sub.total_marks if sub else (assessment.total_marks or 0)),
+            'passed': (bool(sub.passed) if sub else None),
+            'submitted_at': (sub.submitted_at.isoformat() if sub and sub.submitted_at else None),
+            'started_at': (att.started_at.isoformat() if att and att.started_at else None),
+            'violation_count': ((att.violation_count or 0) if att else 0),
+        })
+    summ = _progress_summary(assessment)
+    return jsonify({
+        'assessment': {
+            'id': assessment.id, 'name': assessment.name,
+            'subject': assessment.subject or '', 'status': assessment.status,
+            'teacher_name': _teacher_name(assessment),
+            'question_type': assessment.question_type or 'mcq',
+            'total_marks': assessment.total_marks or 0,
+            'passing_marks': assessment.passing_marks or 0,
+            'passing_threshold': round(_effective_passing_marks(assessment), 2),
+            'department': assessment.department or '',
+        },
+        'summary': summ,
+        'students': rows,
+    }), 200
+
+
 def _submission_public(sub, student, assessment):
     return {
         'id': sub.id, 'student_id': sub.student_id,
         'student_name': student.name if student else None,
+        'register_number': _student_display_reg(student) if student else None,
         'email': student.email if student else None,
         'department': student.department if student else None,
         'year': student.year if student else None,

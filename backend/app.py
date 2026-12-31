@@ -110,6 +110,13 @@ def create_app():
                         db.session.commit()
                     except Exception:
                         db.session.rollback()
+            if 'register_number' not in scols:
+                try:
+                    db.session.execute(text(
+                        "ALTER TABLE students ADD COLUMN register_number VARCHAR(50)"))
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
             # Backfill display snapshots for existing college students.
             try:
                 from models import College as _College2, Student as _Student2

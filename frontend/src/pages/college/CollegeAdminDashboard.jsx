@@ -11,6 +11,13 @@ const QTYPES = [
   { id: 'technical', label: 'Technical' },
 ];
 
+const PROGRESS_STATUS_META = {
+  Completed: { bg: '#dcfce7', color: '#166534' },
+  'In Progress': { bg: '#fef9c3', color: '#854d0e' },
+  Disqualified: { bg: '#fee2e2', color: '#991b1b' },
+  'Not Started': { bg: '#f3f4f6', color: '#4b5563' },
+};
+
 const fld = { fontSize: 13, borderRadius: 10 };
 const blankForm = (subject = '') => ({
   subject, qtype: 'mcq', question_text: '',
@@ -75,6 +82,55 @@ function CollegeAdminDashboard() {
   const [parsing, setParsing] = useState(false);
   const [previewRows, setPreviewRows] = useState([]);
   const [importing, setImporting] = useState(false);
+  // ---- Student Progress tab (third option) ----
+  const [progressList, setProgressList] = useState([]);
+  const [progressLoading, setProgressLoading] = useState(false);
+  const [selectedProgress, setSelectedProgress] = useState(null); // assessment summary from API
+  const [progressRows, setProgressRows] = useState([]);
+  const [progressSummary, setProgressSummary] = useState(null);
+  const [progressFilter, setProgressFilter] = useState('All');
+  const [progressSearch, setProgressSearch] = useState('');
+
+  const loadProgressOverview = useCallback(async () => {
+    try {
+      const res = await collegeAPI.studentProgressOverview();
+      setProgressList(res.data.assessments || []);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not load student progress.');
+    }
+  }, []);
+
+  const loadProgressDetail = useCallback(async (assessmentId, silent = false) => {
+    if (!assessmentId) return;
+    if (!silent) setProgressLoading(true);
+    try {
+      const res = await collegeAPI.assessmentProgress(assessmentId);
+      setSelectedProgress(res.data.assessment || null);
+      setProgressSummary(res.data.summary || null);
+      setProgressRows(res.data.students || []);
+    } catch (err) {
+      if (!silent) fail(err?.response?.data?.error || 'Could not load student progress.');
+    } finally {
+      if (!silent) setProgressLoading(false);
+    }
+  }, []);
+
+  const openProgressAssessment = (a) => {
+    setProgressFilter('All');
+    setProgressSearch('');
+    loadProgressDetail(a.id);
+  };
+
+  // Auto-refresh while the Student Progress tab/detail is open.
+  const selectedProgressId = selectedProgress?.id;
+  useEffect(() => {
+    if (view !== 'progress') return undefined;
+    const t = setInterval(() => {
+      if (selectedProgressId) loadProgressDetail(selectedProgressId, true);
+      else loadProgressOverview();
+    }, 15000);
+    return () => clearInterval(t);
+  }, [view, selectedProgressId, loadProgressDetail, loadProgressOverview]);
 
   const flash = (msg) => { setMessage(msg); setError(''); setTimeout(() => setMessage(''), 7000); };
   const fail = (msg) => { setError(msg); setMessage(''); };
@@ -1031,6 +1087,16 @@ function CollegeAdminDashboard() {
             }}>
             <i className="bi bi-question-circle me-1"></i>Question Bank
           </button>
+          <button type="button" disabled={view === 'progress'}
+            className={`btn btn-sm ${view === 'progress' ? 'btn-primary' : 'btn-outline-secondary'}`}
+            style={{ borderRadius: 999, fontSize: 12.5, padding: '7px 14px' }}
+            onClick={() => {
+              try { localStorage.setItem('padimate_qb_view', 'progress'); } catch (e) { /* ignore */ }
+              setView('progress');
+              loadProgressOverview();
+            }}>
+            <i className="bi bi-people me-1"></i>Student Progress
+          </button>
         </div>
 
         {view === 'create' && (
@@ -1629,6 +1695,167 @@ function CollegeAdminDashboard() {
                     : <span><i className="bi bi-send-check me-2"></i>Submit Assessment</span>}
                 </button>
               </>
+            )}
+          </>
+        )}
+
+        {/* ---------- Student Progress (third option) ---------- */}
+        {view === 'progress' && (
+          <>
+            {!selectedProgress ? (
+              <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
+                <div className="card-body p-4">
+                  <div className="d-flex align-items-center gap-2 mb-3 flex-wrap">
+                    <h5 className="fw-bold mb-0" style={{ fontSize: 16 }}>
+                      <i className="bi bi-people me-2" style={{ color: '#4F46E5' }}></i>Student Progress
+                    </h5>
+                    <span className="text-muted" style={{ fontSize: 12.5 }}>Select an assessment to see student-wise progress</span>
+                    <span className="flex-grow-1"></span>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                      onClick={loadProgressOverview}><i className="bi bi-arrow-clockwise me-1"></i>Refresh</button>
+                  </div>
+                  <div className="table-responsive">
+                    <table className="table table-bordered align-middle mb-0" style={{ fontSize: 12.5 }}>
+                      <thead>
+                        <tr>
+                          <th>Assessment Name</th>
+                          <th>Subject</th>
+                          <th>Teacher Name</th>
+                          <th>Total Students</th>
+                          <th>Completed Students</th>
+                          <th>Not Started Students</th>
+                          <th>In Progress Students</th>
+                          <th>Completion Percentage</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {progressList.map((a) => (
+                          <tr key={a.id} onClick={() => openProgressAssessment(a)} style={{ cursor: 'pointer' }} title="Click to view student-wise progress">
+                            <td className="fw-semibold">{a.name} <span className="text-muted fw-normal">#{a.id}</span></td>
+                            <td>{a.subject || '—'}</td>
+                            <td>{a.teacher_name}</td>
+                            <td>{a.total_students}</td>
+                            <td>{a.completed}</td>
+                            <td>{a.not_started}</td>
+                            <td>{a.in_progress}</td>
+                            <td>
+                              <span className="d-flex align-items-center gap-2">
+                                <span className="progress flex-grow-1" style={{ height: 8, minWidth: 70 }}>
+                                  <span className="progress-bar bg-success" style={{ width: `${a.completion_percentage || 0}%` }}></span>
+                                </span>
+                                <strong>{a.completion_percentage}%</strong>
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                        {progressList.length === 0 && (
+                          <tr><td colSpan={8} className="text-center text-muted py-3">No assessments yet — create one in Assessment Details.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="card mb-4" style={{ borderRadius: 16, border: '2px solid #4F46E5' }}>
+                <div className="card-body p-4">
+                  <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
+                    <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                      onClick={() => { setSelectedProgress(null); setProgressRows([]); setProgressSummary(null); loadProgressOverview(); }}>
+                      <i className="bi bi-arrow-left me-1"></i>All Assessments
+                    </button>
+                    <h5 className="fw-bold mb-0" style={{ fontSize: 16 }}>
+                      <i className="bi bi-people me-2" style={{ color: '#4F46E5' }}></i>
+                      {selectedProgress.name}
+                    </h5>
+                    <span className="badge" style={{ background: '#eef2ff', color: '#4338ca', fontSize: 11 }}>
+                      {selectedProgress.subject || '—'}
+                    </span>
+                    <span className="flex-grow-1"></span>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                      disabled={progressLoading} onClick={() => loadProgressDetail(selectedProgress.id)}>
+                      <i className="bi bi-arrow-clockwise me-1"></i>Refresh
+                    </button>
+                  </div>
+
+                  {progressSummary && (
+                    <div className="row g-2 mb-3 text-center">
+                      {[
+                        ['Total Students', progressSummary.total_students],
+                        ['Completed Students', progressSummary.completed],
+                        ['Not Started Students', progressSummary.not_started],
+                        ['In Progress Students', progressSummary.in_progress],
+                        ['Completion Percentage', `${progressSummary.completion_percentage}%`],
+                      ].map(([label, value]) => (
+                        <div key={label} className="col-6 col-md">
+                          <div className="p-2 rounded-3 h-100" style={{ background: '#f8fafc', border: '1px solid #e5e7eb' }}>
+                            <div className="small fw-semibold" style={{ color: '#6b7280', fontSize: 11 }}>{label}</div>
+                            <div className="fw-bold" style={{ fontSize: 18, color: '#111827' }}>{value}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="d-flex gap-2 flex-wrap mb-3">
+                    <input className="form-control" style={{ ...fld, maxWidth: 280 }} placeholder="Search name or register number…"
+                      value={progressSearch} onChange={(e) => setProgressSearch(e.target.value)} />
+                    <select className="form-control" style={{ ...fld, maxWidth: 200 }} value={progressFilter}
+                      onChange={(e) => setProgressFilter(e.target.value)}>
+                      <option value="All">All statuses</option>
+                      <option value="Completed">Completed</option>
+                      <option value="Not Started">Not Started</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="Disqualified">Disqualified</option>
+                    </select>
+                    <span className="text-muted align-self-center" style={{ fontSize: 12.5 }}>
+                      Auto-refreshes every 15s while open
+                    </span>
+                    {progressLoading && <span className="spinner-border spinner-border-sm align-self-center" style={{ width: 14, height: 14 }}></span>}
+                  </div>
+
+                  <div className="table-responsive">
+                    <table className="table table-bordered align-middle mb-0" style={{ fontSize: 12.5 }}>
+                      <thead>
+                        <tr>
+                          <th>Student Name</th>
+                          <th>Register Number</th>
+                          <th>Department</th>
+                          <th>Assessment Status</th>
+                          <th>Marks Obtained</th>
+                          <th>Pass/Fail</th>
+                          <th>Submission Date and Time</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {progressRows
+                          .filter((r) => progressFilter === 'All' || r.status === progressFilter)
+                          .filter((r) => {
+                            const q = progressSearch.trim().toLowerCase();
+                            return !q || (r.student_name || '').toLowerCase().includes(q) || (r.register_number || '').toLowerCase().includes(q);
+                          })
+                          .map((r) => {
+                            const meta = PROGRESS_STATUS_META[r.status] || PROGRESS_STATUS_META['Not Started'];
+                            return (
+                              <tr key={r.student_id}>
+                                <td className="fw-semibold">{r.student_name}</td>
+                                <td>{r.register_number}</td>
+                                <td>{r.department || '—'}</td>
+                                <td><span className="badge" style={{ background: meta.bg, color: meta.color, fontSize: 11 }}>{r.status}</span></td>
+                                <td>{r.score !== null && r.score !== undefined ? `${r.score}/${r.total_marks}` : '—'}</td>
+                                <td>{r.passed === null || r.passed === undefined ? '—' : (r.passed ? <span className="badge" style={{ background: '#dcfce7', color: '#166534', fontSize: 11 }}>Pass</span> : <span className="badge" style={{ background: '#fee2e2', color: '#991b1b', fontSize: 11 }}>Fail</span>)}</td>
+                                <td>{r.submitted_at ? fmtWhen(r.submitted_at) : '—'}</td>
+                              </tr>
+                            );
+                          })}
+                        {progressRows.length === 0 && !progressLoading && (
+                          <tr><td colSpan={7} className="text-center text-muted py-3">No eligible students for this assessment yet.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
             )}
           </>
         )}
