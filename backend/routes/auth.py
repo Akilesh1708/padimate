@@ -90,12 +90,17 @@ def register():
         return jsonify({'error': 'Invalid department for selected college'}), 400
     department_value = canonical_department(match) or match
 
+    register_number = (data.get('register_number') or '').strip() or None
+    if register_number and len(register_number) > 50:
+        return jsonify({'error': 'Register number is too long'}), 400
+
     student = Student(
         name=full_name, email=email, phone_number=phone_number,
         college_id=college_id,
         college_name=college.name,
         department=department_value,
         department_name=department_value,
+        register_number=register_number,
         year=str(data.get('year') or '').strip() or None,
         section=str(data.get('section') or '').strip() or None,
     )
@@ -107,7 +112,8 @@ def register():
         'message': 'Registration successful. Please sign in.',
         'student': {'id': student.id, 'name': student.name, 'email': student.email,
                     'college_id': student.college_id, 'college_name': student.college_name,
-                    'department': student.department, 'department_name': student.department_name},
+                    'department': student.department, 'department_name': student.department_name,
+                    'register_number': student.register_number},
     }), 201
 
 @auth_bp.route('/login', methods=['POST'])

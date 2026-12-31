@@ -61,7 +61,7 @@ function ParticleBg() {
 
 function Register() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', college_id: '', department: '', year: '', section: '', password: '', confirmPassword: '' });
+  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', register_number: '', college_id: '', department: '', year: '', section: '', password: '', confirmPassword: '' });
   const [colleges, setColleges] = useState([]);
 
   useEffect(() => {
@@ -122,6 +122,7 @@ function Register() {
         password: form.password,
         college_id: Number(form.college_id),
         department: form.department.trim(),
+        register_number: form.register_number.trim() || undefined,
         year: form.year.trim() || undefined,
         section: form.section.trim() || undefined,
       });
@@ -194,6 +195,16 @@ function Register() {
                       <i className="bi bi-envelope"></i>
                     </span>
                     <input type="email" name="email" className="form-control" value={form.email} onChange={handleChange} required placeholder="Enter your email"
+                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#fff', padding: '12px 16px', fontSize: 14 }} />
+                  </div>
+                </div>
+                <div className="mb-3">
+                  <label className="form-label text-white-50 small fw-medium mb-1">Register Number <span style={{ color: 'rgba(255,255,255,0.45)' }}>(optional)</span></label>
+                  <div className="input-group">
+                    <span className="input-group-text" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRight: 'none', borderRadius: '12px 0 0 12px', color: '#A78BFA' }}>
+                      <i className="bi bi-card-text"></i>
+                    </span>
+                    <input type="text" name="register_number" className="form-control" value={form.register_number} onChange={handleChange} placeholder="e.g. REG001"
                       style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderLeft: 'none', borderRadius: '0 12px 12px 0', color: '#fff', padding: '12px 16px', fontSize: 14 }} />
                   </div>
                 </div>

@@ -11,6 +11,13 @@ const QTYPES = [
   { id: 'technical', label: 'Technical' },
 ];
 
+const PROGRESS_STATUS_META = {
+  Completed: { bg: '#dcfce7', color: '#166534' },
+  'In Progress': { bg: '#fef9c3', color: '#854d0e' },
+  Disqualified: { bg: '#fee2e2', color: '#991b1b' },
+  'Not Started': { bg: '#f3f4f6', color: '#4b5563' },
+};
+
 const fld = { fontSize: 13, borderRadius: 10 };
 const blankForm = (subject = '') => ({
   subject, qtype: 'mcq', question_text: '',
@@ -75,6 +82,60 @@ function CollegeAdminDashboard() {
   const [parsing, setParsing] = useState(false);
   const [previewRows, setPreviewRows] = useState([]);
   const [importing, setImporting] = useState(false);
+  // ---- Student Progress tracking (per assessment) ----
+  const [progressAssessment, setProgressAssessment] = useState(null); // assessment summary from API
+  const [progressRows, setProgressRows] = useState([]);
+  const [progressSummary, setProgressSummary] = useState(null);
+  const [progressLoading, setProgressLoading] = useState(false);
+  const [progressFilter, setProgressFilter] = useState('All');
+  const [progressSearch, setProgressSearch] = useState('');
+  const [resultModal, setResultModal] = useState(null); // full student result payload
+  const [resultLoading, setResultLoading] = useState(false);
+  const [statusModal, setStatusModal] = useState(null); // {row} for View Status
+
+  const loadProgress = useCallback(async (assessmentId, silent = false) => {
+    if (!assessmentId) return;
+    if (!silent) setProgressLoading(true);
+    try {
+      const res = await collegeAPI.assessmentProgress(assessmentId);
+      setProgressAssessment(res.data.assessment || null);
+      setProgressSummary(res.data.summary || null);
+      setProgressRows(res.data.students || []);
+    } catch (err) {
+      if (!silent) fail(err?.response?.data?.error || 'Could not load student progress.');
+    } finally {
+      if (!silent) setProgressLoading(false);
+    }
+  }, []);
+
+  const openProgress = (a) => {
+    setProgressFilter('All');
+    setProgressSearch('');
+    setResultModal(null);
+    setStatusModal(null);
+    loadProgress(a.id);
+  };
+
+  // Auto-refresh while the tracking view is open (no manual refresh needed).
+  const progressAssessmentId = progressAssessment?.id;
+  useEffect(() => {
+    if (!progressAssessmentId) return undefined;
+    const t = setInterval(() => loadProgress(progressAssessmentId, true), 15000);
+    return () => clearInterval(t);
+  }, [progressAssessmentId, loadProgress]);
+
+  const openStudentResult = async (row) => {
+    setResultLoading(true);
+    setStatusModal(null);
+    try {
+      const res = await collegeAPI.assessmentStudentResult(progressAssessment.id, row.student_id);
+      setResultModal(res.data);
+    } catch (err) {
+      fail(err?.response?.data?.error || 'Could not load the student result.');
+    } finally {
+      setResultLoading(false);
+    }
+  };
 
   const flash = (msg) => { setMessage(msg); setError(''); setTimeout(() => setMessage(''), 7000); };
   const fail = (msg) => { setError(msg); setMessage(''); };
@@ -1168,6 +1229,11 @@ function CollegeAdminDashboard() {
                         onClick={() => openAssessment(a.id)}>
                         <i className="bi bi-question-circle me-1"></i>Add Questions
                       </button>
+                      <button type="button" className="btn btn-sm btn-outline-info" style={{ borderRadius: 10, fontSize: 12.5, padding: '7px 14px' }}
+                        title="Student Progress / Assessment Tracking"
+                        onClick={() => openProgress(a)}>
+                        <i className="bi bi-people me-1"></i>Student Progress
+                      </button>
                       <button type="button" className="btn btn-sm btn-outline-primary" style={{ borderRadius: 10, fontSize: 12.5, padding: '7px 12px' }}
                         title="Edit assessment" onClick={() => editAssessment(a)}>
                         <i className="bi bi-pencil"></i>
@@ -1183,6 +1249,211 @@ function CollegeAdminDashboard() {
               {assessmentsList.length === 0 && (
                 <p className="text-muted mb-0" style={{ fontSize: 13 }}>No saved assessments yet — create your first one above.</p>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* ---------- Student Progress / Assessment Tracking ---------- */}
+        {progressAssessment && (
+          <div className="card mt-4" style={{ borderRadius: 16, border: '2px solid #4F46E5' }}>
+            <div className="card-body p-4">
+              <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
+                <h5 className="fw-bold mb-0" style={{ fontSize: 16 }}>
+                  <i className="bi bi-people me-2" style={{ color: '#4F46E5' }}></i>
+                  Student Progress — {progressAssessment.name}
+                </h5>
+                <span className="badge" style={{ background: '#eef2ff', color: '#4338ca', fontSize: 11 }}>
+                  {progressAssessment.subject || '—'}
+                </span>
+                <span className="flex-grow-1"></span>
+                <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                  disabled={progressLoading} onClick={() => loadProgress(progressAssessment.id)}>
+                  <i className="bi bi-arrow-clockwise me-1"></i>Refresh
+                </button>
+                <button type="button" className="btn btn-sm btn-outline-danger" style={{ borderRadius: 8, fontSize: 12 }}
+                  onClick={() => { setProgressAssessment(null); setProgressRows([]); setProgressSummary(null); }}>
+                  <i className="bi bi-x-lg me-1"></i>Close
+                </button>
+              </div>
+
+              {progressSummary && (
+                <div className="row g-2 mb-3 text-center">
+                  {[
+                    ['Total Eligible Students', progressSummary.total_eligible, '#eef2ff', '#3730a3'],
+                    ['Completed Students', progressSummary.completed, '#dcfce7', '#166534'],
+                    ['Not Completed Students', progressSummary.not_completed, '#fee2e2', '#991b1b'],
+                    ['Currently Attempting Students', progressSummary.in_progress, '#fef9c3', '#854d0e'],
+                    ['Assessment Completion Percentage', `${progressSummary.completion_percentage}%`, '#e0e7ff', '#3730a3'],
+                  ].map(([label, value, bg, color]) => (
+                    <div key={label} className="col-6 col-md">
+                      <div className="p-2 rounded-3 h-100" style={{ background: bg }}>
+                        <div className="small fw-semibold" style={{ color: '#6b7280', fontSize: 11 }}>{label}</div>
+                        <div className="fw-bold" style={{ fontSize: 18, color }}>{value}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="d-flex gap-2 flex-wrap mb-3">
+                <input className="form-control" style={{ ...fld, maxWidth: 280 }} placeholder="Search name or register number…"
+                  value={progressSearch} onChange={(e) => setProgressSearch(e.target.value)} />
+                <select className="form-control" style={{ ...fld, maxWidth: 200 }} value={progressFilter}
+                  onChange={(e) => setProgressFilter(e.target.value)}>
+                  <option value="All">All statuses</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Not Started">Not Started</option>
+                  <option value="In Progress">In Progress</option>
+                  <option value="Disqualified">Disqualified</option>
+                </select>
+                <span className="text-muted align-self-center" style={{ fontSize: 12.5 }}>
+                  Auto-refreshes every 15s while open
+                </span>
+                {progressLoading && <span className="spinner-border spinner-border-sm align-self-center" style={{ width: 14, height: 14 }}></span>}
+              </div>
+
+              <div className="table-responsive">
+                <table className="table table-bordered align-middle mb-0" style={{ fontSize: 12.5 }}>
+                  <thead>
+                    <tr>
+                      <th>Student Name</th>
+                      <th>Register Number</th>
+                      <th>Department</th>
+                      <th>Assessment Status</th>
+                      <th>Marks</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {progressRows
+                      .filter((r) => progressFilter === 'All' || r.status === progressFilter)
+                      .filter((r) => {
+                        const q = progressSearch.trim().toLowerCase();
+                        return !q || (r.student_name || '').toLowerCase().includes(q) || (r.register_number || '').toLowerCase().includes(q);
+                      })
+                      .map((r) => {
+                        const meta = PROGRESS_STATUS_META[r.status] || PROGRESS_STATUS_META['Not Started'];
+                        return (
+                          <tr key={r.student_id}>
+                            <td className="fw-semibold">{r.student_name}</td>
+                            <td>{r.register_number}</td>
+                            <td>{r.department || '—'}</td>
+                            <td><span className="badge" style={{ background: meta.bg, color: meta.color, fontSize: 11 }}>{r.status}</span></td>
+                            <td>{r.score !== null && r.score !== undefined ? `${r.score}/${r.total_marks}` : '—'}</td>
+                            <td>
+                              {r.status === 'Completed' ? (
+                                <button type="button" className="btn btn-sm btn-primary" style={{ borderRadius: 8, fontSize: 12 }}
+                                  disabled={resultLoading} onClick={() => openStudentResult(r)}>
+                                  View Result
+                                </button>
+                              ) : (
+                                <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                                  onClick={() => setStatusModal(r)}>
+                                  View Status
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    {progressRows.length === 0 && !progressLoading && (
+                      <tr><td colSpan={6} className="text-center text-muted py-3">No eligible students for this assessment yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ---------- View Result modal ---------- */}
+        {resultModal && (
+          <div className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
+            style={{ background: 'rgba(15,23,42,0.65)', zIndex: 2000 }}>
+            <div className="card mx-3" style={{ borderRadius: 16, border: 'none', maxWidth: 620, width: '100%', maxHeight: '92vh', overflowY: 'auto' }}>
+              <div className="card-body p-4">
+                <div className="d-flex align-items-start gap-2 mb-3">
+                  <div className="flex-grow-1">
+                    <h5 className="fw-bold mb-1" style={{ fontSize: 16 }}>
+                      <i className="bi bi-file-text me-2" style={{ color: '#4F46E5' }}></i>{resultModal.student?.name}
+                    </h5>
+                    <div className="text-muted" style={{ fontSize: 12.5 }}>
+                      Register Number: {resultModal.student?.register_number} · {resultModal.assessment?.name}
+                    </div>
+                  </div>
+                  <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                    onClick={() => setResultModal(null)}><i className="bi bi-x-lg"></i></button>
+                </div>
+                <div className="row g-2 text-center mb-3">
+                  {[
+                    ['Total Questions', resultModal.review?.total_questions ?? (resultModal.questions || []).length],
+                    ['Correct Answers', resultModal.review?.correct_answers ?? '—'],
+                    ['Wrong Answers', resultModal.review?.wrong_answers ?? '—'],
+                    ['Unanswered Questions', resultModal.review?.unanswered_questions ?? '—'],
+                    ['Obtained Marks', `${resultModal.score ?? 0} / ${resultModal.total_marks ?? 0}`],
+                    ['Pass / Fail', resultModal.passed ? 'Pass' : 'Fail'],
+                  ].map(([label, value]) => (
+                    <div key={label} className="col-4 col-md-2">
+                      <div className="p-2 rounded-3 h-100" style={{ background: '#f8fafc', border: '1px solid #e5e7eb' }}>
+                        <div className="small text-muted fw-semibold" style={{ fontSize: 10.5 }}>{label}</div>
+                        <div className="fw-bold" style={{ fontSize: 15, color: '#111827' }}>{value}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="text-muted mb-3" style={{ fontSize: 12.5 }}>
+                  Submitted: {resultModal.submitted_at ? fmtWhen(resultModal.submitted_at) : '—'}
+                </div>
+                <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+                  {(resultModal.questions || []).map((q, i) => (
+                    <div key={i} className="py-2" style={{ borderBottom: '1px solid #f3f4f6', fontSize: 13 }}>
+                      <div className="fw-semibold">Q{i + 1}. {q.kind === 'programming' ? (q.title || 'Programming question') : q.question_text}</div>
+                      <div className="text-muted">
+                        {q.kind === 'mcq'
+                          ? <>Your answer: <strong>{q.selected_option || 'Not Answered'}</strong> · Correct: <strong>{q.correct_option || '—'}</strong></>
+                          : <>Status: <strong>{q.status || '—'}</strong></>}
+                        {' · '}<span className="badge" style={{ fontSize: 10.5, background: q.status === 'correct' ? '#dcfce7' : q.status === 'unanswered' ? '#fef9c3' : '#fee2e2', color: q.status === 'correct' ? '#166534' : q.status === 'unanswered' ? '#854d0e' : '#991b1b' }}>
+                          {(q.status || '—').toUpperCase()}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ---------- View Status modal (not completed) ---------- */}
+        {statusModal && (
+          <div className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
+            style={{ background: 'rgba(15,23,42,0.65)', zIndex: 2000 }}>
+            <div className="card mx-3" style={{ borderRadius: 16, border: 'none', maxWidth: 440, width: '100%' }}>
+              <div className="card-body p-4">
+                <div className="d-flex align-items-start gap-2 mb-2">
+                  <div className="flex-grow-1">
+                    <h5 className="fw-bold mb-1" style={{ fontSize: 15 }}>
+                      <i className="bi bi-person-circle me-2" style={{ color: '#4F46E5' }}></i>{statusModal.student_name}
+                    </h5>
+                    <div className="text-muted" style={{ fontSize: 12.5 }}>
+                      Register Number: {statusModal.register_number} · Department: {statusModal.department || '—'}
+                    </div>
+                  </div>
+                  <button type="button" className="btn btn-sm btn-outline-secondary" style={{ borderRadius: 8, fontSize: 12 }}
+                    onClick={() => setStatusModal(null)}><i className="bi bi-x-lg"></i></button>
+                </div>
+                <div className="mb-2" style={{ fontSize: 13.5 }}>
+                  <span className="text-muted">Assessment Status: </span>
+                  <span className="badge" style={{ background: (PROGRESS_STATUS_META[statusModal.status] || {}).bg, color: (PROGRESS_STATUS_META[statusModal.status] || {}).color, fontSize: 12 }}>
+                    {statusModal.status}
+                  </span>
+                </div>
+                <div className="text-muted" style={{ fontSize: 12.5 }}>
+                  {statusModal.status === 'Not Started' && 'This student has not started the assessment yet.'}
+                  {statusModal.status === 'In Progress' && `Started ${statusModal.started_at ? fmtWhen(statusModal.started_at) : ''} — not submitted yet.${statusModal.violation_count ? ` Violations recorded: ${statusModal.violation_count}.` : ''}`}
+                  {statusModal.status === 'Disqualified' && `Disqualified due to malpractice violations (${statusModal.violation_count}/3). No marks are awarded.`}
+                </div>
+              </div>
             </div>
           </div>
         )}
