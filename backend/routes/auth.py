@@ -190,8 +190,32 @@ def forgot_password():
 
     frontend_base = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173')
     reset_link = f"{frontend_base}/forgot-password?token={token}"
+    mail_sent = False
+    # Primary: Resend HTTPS API (works from serverless egress where raw
+    # SMTP connections are dropped). Fallback: SMTP when configured.
+    resend_key = os.getenv('RESEND_API_KEY', '')
+    if resend_key:
+        try:
+            import requests as _requests
+            resp = _requests.post(
+                'https://api.resend.com/emails',
+                headers={'Authorization': f'Bearer {resend_key}', 'Content-Type': 'application/json'},
+                json={
+                    'from': os.getenv('MAIL_FROM', 'onboarding@resend.dev'),
+                    'to': [student.email],
+                    'subject': 'Padimate password reset',
+                    'text': (f"Hello {student.name},\n\n"
+                             f"Use this link within 1 hour to reset your Padimate password:\n{reset_link}\n\n"
+                             f"If you did not request this, ignore this email."),
+                }, timeout=25)
+            if resp.status_code in (200, 201):
+                mail_sent = True
+            else:
+                print(f'[auth] resend failed for {email}: HTTP {resp.status_code} {resp.text[:200]}', flush=True)
+        except Exception as exc:
+            print(f'[auth] resend failed for {email}: {exc}', flush=True)
     smtp_host = os.getenv('SMTP_HOST', '')
-    if smtp_host:
+    if not mail_sent and smtp_host:
         try:
             import smtplib
             from email.message import EmailMessage
@@ -207,7 +231,6 @@ def forgot_password():
             smtp_user = os.getenv('SMTP_USERNAME', '')
             smtp_pass = os.getenv('SMTP_PASSWORD', '')
             if smtp_port == 465:
-                # Implicit TLS (needed where STARTTLS is dropped, e.g. serverless egress)
                 with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=25) as server:
                     if smtp_user:
                         server.login(smtp_user, smtp_pass)
@@ -220,13 +243,14 @@ def forgot_password():
                     if smtp_user:
                         server.login(smtp_user, smtp_pass)
                     server.send_message(msg)
+            mail_sent = True
         except Exception as exc:
             print(f'[auth] reset email failed for {email}: {exc}', flush=True)
-    else:
+    if not mail_sent:
         print(f'[auth] password reset link for {email}: {reset_link}', flush=True)
 
     response = dict(generic)
-    if current_app.debug and not smtp_host:
+    if current_app.debug and not resend_key and not smtp_host:
         response['dev_reset_token'] = token
     return jsonify(response), 200
 
