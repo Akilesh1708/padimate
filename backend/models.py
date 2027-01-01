@@ -30,6 +30,9 @@ class Student(db.Model):
     # Password reset: only a SHA-256 hash of the token is stored.
     reset_token_hash = db.Column(db.String(255))
     reset_expires_at = db.Column(db.DateTime)
+    reset_otp_hash = db.Column(db.String(255))  # SHA-256 of the 6-digit OTP (never plain)
+    reset_otp_expires_at = db.Column(db.DateTime)
+    reset_otp_attempts = db.Column(db.Integer, default=0)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     results = db.relationship('Result', backref='student', lazy=True)
     recommendations = db.relationship('Recommendation', backref='student', lazy=True)

@@ -124,6 +124,17 @@ def create_app():
                     db.session.commit()
                 except Exception:
                     db.session.rollback()
+            for _col, _ddl in (
+                ('reset_otp_hash', "ALTER TABLE students ADD COLUMN reset_otp_hash VARCHAR(255)"),
+                ('reset_otp_expires_at', "ALTER TABLE students ADD COLUMN reset_otp_expires_at DATETIME"),
+                ('reset_otp_attempts', "ALTER TABLE students ADD COLUMN reset_otp_attempts INTEGER DEFAULT 0"),
+            ):
+                if _col not in scols:
+                    try:
+                        db.session.execute(text(_ddl))
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
             # Backfill display snapshots for existing college students.
             try:
                 from models import College as _College2, Student as _Student2

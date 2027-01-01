@@ -166,33 +166,21 @@ def login():
     }), 200
 
 
-@auth_bp.route('/forgot-password', methods=['POST'])
-def forgot_password():
-    """Start a password reset. Always returns the same generic message so
-    account existence is not leaked. When SMTP is configured the reset link
-    is emailed; in local debug mode the token is also returned/logged so
-    the flow can be tested without a mail server."""
-    data = request.get_json(silent=True) or {}
-    email = _normalize_email(data.get('email', ''))
-    generic = {'message': 'If an account exists for this email, a password reset link has been sent.'}
-    if not email or not validate_email(email):
-        return jsonify(generic), 200
+def _otp_hash(otp):
+    return _hash_token(str(otp).strip())
 
-    student = Student.query.filter_by(email=email).first()
-    if not student:
-        commit_needed = False
-        return jsonify(generic), 200
 
-    token = secrets.token_urlsafe(32)
-    student.reset_token_hash = _hash_token(token)
-    student.reset_expires_at = datetime.utcnow() + timedelta(hours=1)
-    db.session.commit()
-
-    frontend_base = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173')
-    reset_link = f"{frontend_base}/forgot-password?token={token}"
-    mail_sent = False
-    # Primary: Resend HTTPS API (works from serverless egress where raw
-    # SMTP connections are dropped). Fallback: SMTP when configured.
+def _send_reset_mail(student, otp, reset_link):
+    """Send the OTP mail via Resend (HTTPS), falling back to SMTP.
+    Returns True when a provider accepted the message."""
+    subject = 'Your PADIMATE password reset OTP'
+    text = (f"Hello {student.name},\n\n"
+            f"Your PADIMATE password reset code (OTP) is:\n\n"
+            f"    {otp}\n\n"
+            f"Enter this 6-digit code on the password reset page within 10 minutes "
+            f"to set a new password.\n\n"
+            f"If the link method works better for you, open:\n{reset_link}\n\n"
+            f"If you did not request this, ignore this email.")
     resend_key = os.getenv('RESEND_API_KEY', '')
     if resend_key:
         try:
@@ -200,34 +188,24 @@ def forgot_password():
             resp = _requests.post(
                 'https://api.resend.com/emails',
                 headers={'Authorization': f'Bearer {resend_key}', 'Content-Type': 'application/json'},
-                json={
-                    'from': os.getenv('MAIL_FROM', 'onboarding@resend.dev'),
-                    'to': [student.email],
-                    'subject': 'Padimate password reset',
-                    'text': (f"Hello {student.name},\n\n"
-                             f"Use this link within 1 hour to reset your Padimate password:\n{reset_link}\n\n"
-                             f"If you did not request this, ignore this email."),
-                }, timeout=25)
+                json={'from': os.getenv('MAIL_FROM', 'onboarding@resend.dev'),
+                      'to': [student.email], 'subject': subject, 'text': text}, timeout=25)
             if resp.status_code in (200, 201):
-                mail_sent = True
-            else:
-                print(f'[auth] resend failed for {email}: HTTP {resp.status_code} {resp.text[:200]}', flush=True)
+                return True
+            print(f'[auth] resend failed for {student.email}: HTTP {resp.status_code} {resp.text[:200]}', flush=True)
         except Exception as exc:
-            print(f'[auth] resend failed for {email}: {exc}', flush=True)
+            print(f'[auth] resend failed for {student.email}: {exc}', flush=True)
     smtp_host = os.getenv('SMTP_HOST', '')
-    if not mail_sent and smtp_host:
+    if smtp_host:
         try:
             import smtplib
             from email.message import EmailMessage
             smtp_port = int(os.getenv('SMTP_PORT', '587'))
             msg = EmailMessage()
-            msg['Subject'] = 'Padimate password reset'
+            msg['Subject'] = subject
             msg['From'] = os.getenv('SMTP_FROM', 'no-reply@padimate.local')
             msg['To'] = student.email
-            msg.set_content(
-                f"Hello {student.name},\n\n"
-                f"Use this link within 1 hour to reset your Padimate password:\n{reset_link}\n\n"
-                f"If you did not request this, ignore this email.")
+            msg.set_content(text)
             smtp_user = os.getenv('SMTP_USERNAME', '')
             smtp_pass = os.getenv('SMTP_PASSWORD', '')
             if smtp_port == 465:
@@ -243,36 +221,92 @@ def forgot_password():
                     if smtp_user:
                         server.login(smtp_user, smtp_pass)
                     server.send_message(msg)
-            mail_sent = True
+            return True
         except Exception as exc:
-            print(f'[auth] reset email failed for {email}: {exc}', flush=True)
+            print(f'[auth] reset email failed for {student.email}: {exc}', flush=True)
+    return False
+
+
+@auth_bp.route('/forgot-password', methods=['POST'])
+def forgot_password():
+    """Start a password reset: generates a 6-digit OTP (and keeps the
+    classic reset link working), emails the OTP, and always returns the
+    same generic message so account existence is not leaked."""
+    data = request.get_json(silent=True) or {}
+    email = _normalize_email(data.get('email', ''))
+    generic = {'message': 'If an account exists for this email, a password reset OTP has been sent.'}
+    if not email or not validate_email(email):
+        return jsonify(generic), 200
+
+    student = Student.query.filter_by(email=email).first()
+    if not student:
+        return jsonify(generic), 200
+
+    token = secrets.token_urlsafe(32)
+    otp = f"{secrets.randbelow(1000000):06d}"
+    student.reset_token_hash = _hash_token(token)
+    student.reset_expires_at = datetime.utcnow() + timedelta(hours=1)
+    student.reset_otp_hash = _otp_hash(otp)
+    student.reset_otp_expires_at = datetime.utcnow() + timedelta(minutes=10)
+    student.reset_otp_attempts = 0
+    db.session.commit()
+
+    frontend_base = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173')
+    reset_link = f"{frontend_base}/forgot-password?token={token}"
+    mail_sent = _send_reset_mail(student, otp, reset_link)
     if not mail_sent:
-        print(f'[auth] password reset link for {email}: {reset_link}', flush=True)
+        print(f'[auth] password reset OTP for {email}: {otp} (link: {reset_link})', flush=True)
 
     response = dict(generic)
-    if current_app.debug and not resend_key and not smtp_host:
+    if current_app.debug and not mail_sent:
+        response['dev_otp'] = otp
         response['dev_reset_token'] = token
     return jsonify(response), 200
 
 
 @auth_bp.route('/reset-password', methods=['POST'])
 def reset_password():
+    """Reset with either the emailed 6-digit OTP (+ email) or the classic
+    reset-link token. OTP is single-use, attempts are capped, token/OTP
+    are cleared on success."""
     data = request.get_json(silent=True) or {}
     token = (data.get('token') or '').strip()
+    otp = re.sub(r'\D', '', str(data.get('otp') or ''))
+    email = _normalize_email(data.get('email', ''))
     password = data.get('password', '') or ''
-    if not token or not password:
-        return jsonify({'error': 'Reset token and new password are required'}), 400
+    if not password:
+        return jsonify({'error': 'New password is required'}), 400
     if len(password) < 8:
         return jsonify({'error': 'Password must be at least 8 characters'}), 400
+    if not token and not otp:
+        return jsonify({'error': 'OTP or reset token is required'}), 400
 
-    student = Student.query.filter_by(reset_token_hash=_hash_token(token)).first()
-    if (not student or not student.reset_expires_at
-            or student.reset_expires_at < datetime.utcnow()):
-        return jsonify({'error': 'Invalid or expired reset token'}), 400
+    student = None
+    if otp and len(otp) == 6:
+        if not email:
+            return jsonify({'error': 'Email is required with the OTP'}), 400
+        student = Student.query.filter_by(email=email).first()
+        if (not student or not student.reset_otp_hash or not student.reset_otp_expires_at
+                or student.reset_otp_expires_at < datetime.utcnow()):
+            return jsonify({'error': 'Invalid or expired OTP. Please request a new code.'}), 400
+        if (student.reset_otp_attempts or 0) >= 5:
+            return jsonify({'error': 'Too many incorrect OTP attempts. Please request a new code.'}), 400
+        if not secrets.compare_digest(student.reset_otp_hash, _otp_hash(otp)):
+            student.reset_otp_attempts = (student.reset_otp_attempts or 0) + 1
+            db.session.commit()
+            return jsonify({'error': 'Incorrect OTP. Please check the code in your email and try again.'}), 400
+    else:
+        student = Student.query.filter_by(reset_token_hash=_hash_token(token)).first()
+        if (not student or not student.reset_expires_at
+                or student.reset_expires_at < datetime.utcnow()):
+            return jsonify({'error': 'Invalid or expired reset token'}), 400
 
     student.set_password(password)
     student.reset_token_hash = None
     student.reset_expires_at = None
+    student.reset_otp_hash = None
+    student.reset_otp_expires_at = None
+    student.reset_otp_attempts = 0
     db.session.commit()
     return jsonify({'message': 'Password reset successful. Please sign in.'}), 200
 
