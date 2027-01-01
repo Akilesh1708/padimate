@@ -204,13 +204,22 @@ def forgot_password():
                 f"Hello {student.name},\n\n"
                 f"Use this link within 1 hour to reset your Padimate password:\n{reset_link}\n\n"
                 f"If you did not request this, ignore this email.")
-            with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as server:
-                smtp_user = os.getenv('SMTP_USERNAME', '')
-                smtp_pass = os.getenv('SMTP_PASSWORD', '')
-                if smtp_user:
+            smtp_user = os.getenv('SMTP_USERNAME', '')
+            smtp_pass = os.getenv('SMTP_PASSWORD', '')
+            if smtp_port == 465:
+                # Implicit TLS (needed where STARTTLS is dropped, e.g. serverless egress)
+                with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=25) as server:
+                    if smtp_user:
+                        server.login(smtp_user, smtp_pass)
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(smtp_host, smtp_port, timeout=25) as server:
+                    server.ehlo()
                     server.starttls()
-                    server.login(smtp_user, smtp_pass)
-                server.send_message(msg)
+                    server.ehlo()
+                    if smtp_user:
+                        server.login(smtp_user, smtp_pass)
+                    server.send_message(msg)
         except Exception as exc:
             print(f'[auth] reset email failed for {email}: {exc}', flush=True)
     else:
