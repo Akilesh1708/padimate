@@ -139,6 +139,33 @@ def _normalize_year(value):
     return f'Year {n}' if 1 <= n <= 4 else None
 
 
+SECTION_OPTIONS = ('A', 'B', 'C')
+
+
+def _normalize_section(value):
+    """Canonical section letter (A/B/C) or '' when blank. Other legacy
+    values are returned trimmed/uppercased so they still save/compare."""
+    v = str(value or '').strip().upper()
+    return v
+
+
+def _valid_section(value):
+    v = _normalize_section(value)
+    return v == '' or v in SECTION_OPTIONS
+
+
+def _section_match(assessment_value, student_value):
+    """Strict section eligibility: blank assessment section = All Sections;
+    otherwise the student's saved section must equal it exactly
+    (case-insensitive A/B/C). A student with no saved section never
+    matches a specific-section assessment."""
+    a = _normalize_section(assessment_value)
+    if not a:
+        return True
+    s = _normalize_section(student_value)
+    return bool(s) and a == s
+
+
 def _year_match(assessment_value, student_value):
     """Strict year eligibility: blank assessment year = All Years;
     otherwise the student's saved year must normalize to the same
@@ -325,7 +352,7 @@ def _assigned_students(assessment):
         if s.id in explicit_ids or (
                 _student_eligible_department(assessment, s)
                 and _year_match(assessment.year, s.year)
-                and _field_match(assessment.section, s.section)):
+                and _section_match(assessment.section, s.section)):
             result.append(s)
     return result
 
@@ -1609,6 +1636,10 @@ def create_assessment():
     year_value = _normalize_year(year_raw) or ''
     if year_raw and not year_value:
         return _error('Invalid year — select Year 1, Year 2, Year 3, Year 4 or All Years')
+    section_raw = str(data.get('section') or '').strip()
+    if section_raw and not _valid_section(section_raw):
+        return _error('Invalid section — select Section A, B, C or All Sections')
+    section_value = _normalize_section(section_raw)
     assessment = CollegeAssessment(
         college_id=college_id, created_by=admin.id, name=name,
         question_type=question_type,
@@ -1616,7 +1647,7 @@ def create_assessment():
         department=dept_value,
         department_ids=dept_ids,
         year=year_value,
-        section=str(data.get('section') or '').strip(),
+        section=section_value,
         duration_minutes=max(1, duration), total_marks=total, passing_marks=passing,
         start_at=_parse_dt(data.get('start_at')), end_at=_parse_dt(data.get('end_at')),
         result_visible=data.get('result_visible', True),
@@ -1657,9 +1688,14 @@ def update_assessment(assessment_id):
     if scope_err:
         return scope_err
     data = request.get_json(silent=True) or {}
-    for field in ('name', 'subject', 'section'):
+    for field in ('name', 'subject'):
         if field in data:
             setattr(assessment, field, str(data[field] or '').strip())
+    if 'section' in data:
+        section_raw = str(data['section'] or '').strip()
+        if section_raw and not _valid_section(section_raw):
+            return _error('Invalid section — select Section A, B, C or All Sections')
+        assessment.section = _normalize_section(section_raw)
     if 'year' in data:
         year_raw = str(data['year'] or '').strip()
         year_norm = _normalize_year(year_raw) or ''

@@ -100,6 +100,11 @@ def register():
         return jsonify({'error': 'Please select your year (Year 1, Year 2, Year 3 or Year 4)'}), 400
     year_value = f'Year {_y_num}'
 
+    # Section: REQUIRED (A/B/C dropdown); stored uppercase.
+    section_value = (data.get('section') or '').strip().upper()
+    if section_value not in ('A', 'B', 'C'):
+        return jsonify({'error': 'Please select your section (Section A, B or C)'}), 400
+
     register_number = (data.get('register_number') or data.get('roll_number') or '').strip().upper()
     if not register_number:
         return jsonify({'error': 'Please enter your roll number / register number'}), 400
@@ -122,7 +127,7 @@ def register():
         department_id=department_id,
         register_number=register_number,
         year=year_value,
-        section=str(data.get('section') or '').strip() or None,
+        section=section_value,
     )
     student.set_password(password)  # bcrypt-hashed, never stored in plain text
     db.session.add(student)
@@ -135,7 +140,8 @@ def register():
                     'department': student.department, 'department_name': student.department_name,
                     'department_id': student.department_id,
                     'register_number': student.register_number,
-                    'year': student.year},
+                    'year': student.year,
+                    'section': student.section},
     }), 201
 
 @auth_bp.route('/login', methods=['POST'])
@@ -170,6 +176,8 @@ def login():
             'department_name': student.department_name,
             'department_id': student.department_id,
             'register_number': student.register_number,
+            'year': student.year,
+            'section': student.section,
         }
     }), 200
 

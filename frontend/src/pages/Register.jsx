@@ -149,6 +149,11 @@ function Register() {
       setLoading(false);
       return;
     }
+    if (!form.section) {
+      setError('Please select your section');
+      setLoading(false);
+      return;
+    }
     if (!form.register_number.trim()) {
       setError('Please enter your roll number / register number');
       setLoading(false);
@@ -311,8 +316,13 @@ function Register() {
                   </div>
                   <div className="col-6 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Section</label>
-                    <input type="text" name="section" className="form-control" value={form.section} onChange={handleChange} placeholder="e.g. A"
-                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }} />
+                    <select name="section" className="form-select" value={form.section} onChange={handleChange} required
+                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }}>
+                      <option value="" style={{ color: '#111827' }}>Select Your Section</option>
+                      {['A', 'B', 'C'].map((s) => (
+                        <option key={s} value={s} style={{ color: '#111827' }}>Section {s}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
                 <div className="mb-3">
