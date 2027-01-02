@@ -100,6 +100,34 @@ def extract_pdf_text(file_storage):
         return None, 0, f'Could not read PDF: {msg}'
 
 
+def extract_pdf_pages(file_storage):
+    """Return (page_texts, page_count, error) preserving page boundaries."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return None, 0, 'PDF support is not installed on the server'
+    raw, problem = read_upload(file_storage, ('.pdf',))
+    if problem:
+        return None, 0, problem
+    try:
+        reader = PdfReader(io.BytesIO(raw))
+        try:
+            is_encrypted = getattr(reader, 'is_encrypted', False)
+        except Exception:
+            is_encrypted = False
+        if is_encrypted:
+            return None, 0, 'This PDF is password-protected. Please upload an unprotected file.'
+        pages = [(page.extract_text() or '').strip() for page in reader.pages]
+        if not any(pages):
+            return None, len(pages), 'No readable text found in this PDF (it may be image-based or corrupted)'
+        return pages, len(pages), None
+    except Exception as exc:
+        msg = str(exc)
+        if 'password' in msg.lower() or 'encrypted' in msg.lower() or 'decrypt' in msg.lower():
+            return None, 0, 'This PDF is password-protected. Please upload an unprotected file.'
+        return None, 0, f'Could not read PDF: {msg}'
+
+
 def extract_docx_text(file_storage):
     try:
         from docx import Document
@@ -173,21 +201,85 @@ def image_answer():
         return error(f'AI request failed: {exc}', 502)
 
 
+import re
+
+PAGE_CITE_PATTERN = re.compile(r'\bpage\s*(\d+)\b', re.IGNORECASE)
+
+
+def _relevant_pdf_pages(page_texts, question, answer, page_count):
+    """Find page references mentioned by the answer, else best keyword matches."""
+    cited = []
+    for match in PAGE_CITE_PATTERN.finditer(answer or ''):
+        try:
+            num = int(match.group(1))
+        except ValueError:
+            continue
+        if 1 <= num <= page_count and num not in cited:
+            cited.append(num)
+    if cited:
+        return sorted(cited)
+
+    stop_words = {
+        'about', 'above', 'after', 'again', 'also', 'answer', 'because', 'been',
+        'before', 'being', 'between', 'could', 'describe', 'does', 'document',
+        'explain', 'from', 'have', 'into', 'list', 'main', 'more', 'most', 'only',
+        'other', 'page', 'pdf', 'please', 'question', 'said', 'same', 'should',
+        'some', 'such', 'summary', 'summarize', 'than', 'that', 'their', 'them',
+        'then', 'there', 'these', 'they', 'this', 'those', 'through', 'under',
+        'very', 'what', 'when', 'where', 'which', 'while', 'with', 'would', 'your',
+    }
+    keywords = [
+        w for w in re.findall(r'[A-Za-z][A-Za-z0-9_-]{3,}', (question or '').lower())
+        if w not in stop_words
+    ]
+    if not keywords:
+        return []
+    scores = []
+    for idx, text in enumerate(page_texts):
+        lower = (text or '').lower()
+        score = sum(lower.count(word) for word in keywords)
+        if score:
+            scores.append((score, idx + 1))
+    if not scores:
+        return []
+    scores.sort(reverse=True)
+    top_score = scores[0][0]
+    return sorted(page for score, page in scores[:2] if score >= max(1, top_score * 0.35))
+
+
 @studyverse_bp.route('/pdf-qa', methods=['POST'])
 def pdf_qa():
-    text, pages, problem = extract_pdf_text(request.files.get('file') or request.files.get('pdf'))
+    page_texts, pages, problem = extract_pdf_pages(request.files.get('file') or request.files.get('pdf'))
     if problem:
         return error(problem)
     question = (request.form.get('question') or '').strip()
     if not question:
         return error('Please enter a question')
+    labeled_parts = []
+    used_chars = 0
+    for idx, text in enumerate(page_texts):
+        if not text:
+            continue
+        block = f'[Page {idx + 1}]\n{text}'
+        if used_chars + len(block) > MAX_PDF_CHARS:
+            remaining = MAX_PDF_CHARS - used_chars
+            if remaining > 80:
+                labeled_parts.append(block[:remaining])
+            break
+        labeled_parts.append(block)
+        used_chars += len(block) + 2
+    labeled_text = '\n\n'.join(labeled_parts)
     prompt = (
-        'Answer using ONLY the following PDF text. If the answer is not present, say so.\n\n'
-        f'PDF TEXT:\n{text}\n\nQUESTION:\n{question}'
+        'Answer using ONLY the following PDF text. If the answer is not present in the '
+        'document, say so clearly. Every PDF page starts with a marker like [Page 2]. '
+        'When the answer comes from specific pages, cite them inline like (Page 2) and '
+        'finish with a line "Sources: Page 2, Page 5".\n\n'
+        f'PDF TEXT:\n{labeled_text}\n\nQUESTION:\n{question}'
     )
     try:
         answer = get_ai().complete(TEACHER_SYSTEM, prompt)
-        return jsonify({'answer': answer, 'pages': pages}), 200
+        page_refs = _relevant_pdf_pages(page_texts, question, answer, pages)
+        return jsonify({'answer': answer, 'pages': pages, 'page_refs': page_refs}), 200
     except Exception as exc:
         return error(f'AI request failed: {exc}', 502)
 
@@ -239,6 +331,17 @@ def notes():
         return error(f'AI request failed: {exc}', 502)
 
 
+def _normalize_question_type(value):
+    raw = str(value or 'mcq').strip().lower()
+    if raw in ('mcq', 'multiple-choice', 'multiple_choice', 'objective'):
+        return 'mcq'
+    if raw in ('descriptive', 'descriptive_questions', 'written', 'theory', 'subjective'):
+        return 'descriptive'
+    if raw in ('mixed', 'mix', 'both', 'all'):
+        return 'mixed'
+    return None
+
+
 @studyverse_bp.route('/questions', methods=['POST'])
 def questions():
     data = request.get_json(silent=True) or {}
@@ -248,33 +351,101 @@ def questions():
     difficulty = (data.get('difficulty') or 'medium').lower()
     if difficulty not in ('easy', 'medium', 'hard'):
         return error('Difficulty must be easy, medium or hard')
+
+    raw_count = data.get('count', data.get('num_questions', 8))
+    try:
+        count = int(raw_count)
+    except (TypeError, ValueError):
+        return error('Number of questions must be a whole number between 1 and 20')
+    if count < 1 or count > 20:
+        return error('Number of questions must be between 1 and 20')
+
+    question_type = _normalize_question_type(
+        data.get('type') or data.get('question_type') or data.get('kind') or 'mcq'
+    )
+    if question_type is None:
+        return error('Question type must be mcq, descriptive or mixed')
+
     notes_text = (data.get('notes') or '').strip()[:6000]
+    if question_type == 'mcq':
+        schema = (
+            f'Generate exactly {count} multiple-choice questions. Return JSON with a '
+            '"questions" array. Each item must have: type ("mcq"), question, options '
+            '(object with keys A, B, C, D), answer (one letter A/B/C/D) and explanation.'
+        )
+    elif question_type == 'descriptive':
+        schema = (
+            f'Generate exactly {count} descriptive (written-answer) questions. Return JSON '
+            'with a "questions" array. Each item must have: type ("descriptive"), question, '
+            'answer (a clear model answer) and explanation (key points / why it matters).'
+        )
+    else:
+        schema = (
+            f'Generate exactly {count} questions mixing MCQs and descriptive questions '
+            '(roughly half of each when count allows). Return JSON with a "questions" array. '
+            'MCQ items must have type ("mcq"), question, options (object with keys A, B, C, D), '
+            'answer (one letter A/B/C/D) and explanation. Descriptive items must have type '
+            '("descriptive"), question, answer (model answer) and explanation (key points).'
+        )
     prompt = (
-        'Generate 8 multiple-choice questions. Return JSON with a "questions" array. '
-        'Each item must have: question, options (object with A, B, C, D), answer (A/B/C/D) '
-        'and explanation. Difficulty: ' + difficulty + '.\n'
-        'Topic: ' + topic + '\n'
-        + ('Source notes:\n' + notes_text if notes_text else '')
+        f'{schema} Difficulty: {difficulty}.\n'
+        f'Topic: {topic}\n'
+        + (f'Source notes:\n{notes_text}\n' if notes_text else '')
+        + 'Make every question distinct and directly relevant to the topic and difficulty.'
     )
     try:
-        result = get_ai().complete_json(TEACHER_SYSTEM, prompt, max_tokens=3500)
+        result = get_ai().complete_json(TEACHER_SYSTEM, prompt, max_tokens=6000)
         items = result.get('questions') if isinstance(result, dict) else result
         if not isinstance(items, list):
             raise ValueError('Unexpected question format')
         clean = []
-        for item in items[:20]:
+        for item in items:
+            if len(clean) >= count:
+                break
             if not isinstance(item, dict) or not item.get('question'):
                 continue
-            options = item.get('options') or {}
-            if isinstance(options, list):
-                options = dict(zip('ABCD', options[:4]))
-            clean.append({
-                'question': str(item.get('question')),
-                'options': {k: str(options.get(k, '')) for k in 'ABCD'},
-                'answer': str(item.get('answer', 'A')).strip().upper()[:1],
-                'explanation': str(item.get('explanation', '')),
-            })
-        return jsonify({'questions': clean}), 200
+            raw_type = str(item.get('type') or '').strip().lower()
+            has_options = isinstance(item.get('options'), (dict, list)) and bool(item.get('options'))
+            if raw_type in ('descriptive', 'written', 'theory', 'subjective') or (
+                question_type == 'mixed' and raw_type == 'descriptive'
+            ):
+                item_type = 'descriptive'
+            elif raw_type in ('mcq', 'multiple-choice', 'multiple_choice', 'objective'):
+                item_type = 'mcq'
+            elif question_type == 'descriptive' and not has_options:
+                item_type = 'descriptive'
+            elif question_type == 'mixed' and not has_options:
+                item_type = 'descriptive'
+            else:
+                item_type = 'mcq'
+
+            if item_type == 'descriptive':
+                clean.append({
+                    'type': 'descriptive',
+                    'question': str(item.get('question')),
+                    'answer': str(item.get('answer', '')),
+                    'explanation': str(item.get('explanation', '')),
+                })
+            else:
+                options = item.get('options') or {}
+                if isinstance(options, list):
+                    options = dict(zip('ABCD', options[:4]))
+                answer = str(item.get('answer', 'A')).strip().upper()[:1]
+                if answer not in 'ABCD':
+                    answer = 'A'
+                clean.append({
+                    'type': 'mcq',
+                    'question': str(item.get('question')),
+                    'options': {k: str(options.get(k, '')) for k in 'ABCD'},
+                    'answer': answer,
+                    'explanation': str(item.get('explanation', '')),
+                })
+        return jsonify({
+            'questions': clean,
+            'count': len(clean),
+            'difficulty': difficulty,
+            'question_type': question_type,
+        }), 200
     except Exception as exc:
         return error(f'AI request failed: {exc}', 502)
 
@@ -316,10 +487,27 @@ def assignment_generate():
         return error(f'AI request failed: {exc}', 502)
 
 
+def _clean_interview_item(item, extra_keys=()):
+    if not isinstance(item, dict):
+        return None
+    question = str(item.get('question') or '').strip()
+    if not question:
+        return None
+    cleaned = {
+        'question': question,
+        'answer': str(item.get('answer') or '').strip(),
+        'explanation': str(item.get('explanation') or '').strip(),
+    }
+    for key in extra_keys:
+        cleaned[key] = str(item.get(key) or '').strip()
+    return cleaned
+
+
 @studyverse_bp.route('/interview-prepare', methods=['POST'])
 def interview_prepare():
     data = request.get_json(silent=True) or {}
     topic = (data.get('topic') or '').strip()
+    role = (data.get('role') or '').strip()[:120]
     difficulty = (data.get('difficulty') or 'beginner').lower()
     language = (data.get('language') or 'English').strip()
     num_questions = data.get('num_questions')
@@ -329,6 +517,8 @@ def interview_prepare():
         return error('Number of questions must be a valid positive integer')
     if num_questions < 1:
         return error('Number of questions must be at least 1')
+    if num_questions > 25:
+        return error('Number of questions must be 25 or fewer')
     if difficulty not in ('beginner', 'intermediate', 'advanced'):
         difficulty = 'beginner'
     if language not in ('English', 'Tamil'):
@@ -341,10 +531,13 @@ def interview_prepare():
     all_hr = []
     all_aptitude = []
     all_coding = []
+    all_tips = []
     seen_questions = set()
+    result = None
 
     batches_needed = (num_questions + BATCH_SIZE - 1) // BATCH_SIZE
     remaining = num_questions
+    role_line = f'Target role: {role}.' if role else 'Target role: General / not specified.'
 
     for batch_idx in range(batches_needed):
         batch_count = min(BATCH_SIZE, remaining)
@@ -354,48 +547,58 @@ def interview_prepare():
             exclude = f'\nAvoid repeating questions similar to these: {", ".join(list(seen_questions)[:30])}.'
         prompt = (
             f'You are an experienced interviewer and career coach. Generate interview preparation content for the topic "{topic}".\n'
+            f'{role_line}\n'
             f'Difficulty level: {difficulty}.\n'
             f'Language: {language}.\n\n'
             'Return JSON with exactly these keys:\n'
-            '- technical_questions: array of objects with {question, answer, category}\n'
-            '- hr_questions: array of objects with {question, answer}\n'
-            '- aptitude_questions: array of objects with {question, answer, category}\n'
-            '- coding_questions: array of objects with {question, answer, language, explanation}\n'
+            '- technical_questions: array of objects with {question, answer, explanation, category}\n'
+            '- hr_questions: array of objects with {question, answer, explanation}\n'
+            '- aptitude_questions: array of objects with {question, answer, explanation, category}\n'
+            '- coding_questions: array of objects with {question, answer, explanation, language}\n'
+            '- tips: array of 5 short, practical interview tips for this role and topic\n'
             f'Generate exactly {batch_count} questions for each category.\n'
-            f'Write all content in {language}. Use {language} language for all questions and answers.\n'
-            f'Ensure questions are relevant to {topic} and appropriate for {difficulty} level.{exclude}\n'
+            f'Write all content in {language}. Use {language} language for all questions, answers, explanations and tips.\n'
+            f'Ensure questions are relevant to {topic} and the target role, and appropriate for {difficulty} level. '
+            'Each explanation must explain why the answer is correct or what the interviewer is looking for.'
+            f'{exclude}\n'
         )
         try:
-            result = get_ai().complete_json(TEACHER_SYSTEM, prompt, max_tokens=6000)
+            result = get_ai().complete_json(TEACHER_SYSTEM, prompt, max_tokens=7000)
+            if not isinstance(result, dict):
+                result = {}
             tech = result.get('technical_questions', []) or []
             hr = result.get('hr_questions', []) or []
             apt = result.get('aptitude_questions', []) or []
             cod = result.get('coding_questions', []) or []
+            result_tips = result.get('tips', []) or []
+            if not all_tips and isinstance(result_tips, list):
+                all_tips = [str(tip).strip() for tip in result_tips if str(tip).strip()][:6]
             for q in tech:
-                qtext = q.get('question', '').strip()
-                if qtext and qtext not in seen_questions:
-                    seen_questions.add(qtext)
-                    all_technical.append(q)
+                item = _clean_interview_item(q, ('category',))
+                if item and item['question'] not in seen_questions:
+                    seen_questions.add(item['question'])
+                    all_technical.append(item)
             for q in hr:
-                qtext = q.get('question', '').strip()
-                if qtext and qtext not in seen_questions:
-                    seen_questions.add(qtext)
-                    all_hr.append(q)
+                item = _clean_interview_item(q)
+                if item and item['question'] not in seen_questions:
+                    seen_questions.add(item['question'])
+                    all_hr.append(item)
             for q in apt:
-                qtext = q.get('question', '').strip()
-                if qtext and qtext not in seen_questions:
-                    seen_questions.add(qtext)
-                    all_aptitude.append(q)
+                item = _clean_interview_item(q, ('category',))
+                if item and item['question'] not in seen_questions:
+                    seen_questions.add(item['question'])
+                    all_aptitude.append(item)
             for q in cod:
-                qtext = q.get('question', '').strip()
-                if qtext and qtext not in seen_questions:
-                    seen_questions.add(qtext)
-                    all_coding.append(q)
+                item = _clean_interview_item(q, ('language',))
+                if item and item['question'] not in seen_questions:
+                    seen_questions.add(item['question'])
+                    all_coding.append(item)
         except Exception as exc:
             return error(f'AI request failed on batch {batch_idx + 1}: {exc}', 502)
 
     return jsonify({
         'topic': topic,
+        'role': role,
         'difficulty': difficulty,
         'language': language,
         'num_questions': num_questions,
@@ -403,7 +606,7 @@ def interview_prepare():
         'hr_questions': all_hr[:num_questions],
         'aptitude_questions': all_aptitude[:num_questions],
         'coding_questions': all_coding[:num_questions],
-        'tips': result.get('tips', []) if result else [],
+        'tips': all_tips,
     }), 200
 
 
@@ -864,19 +1067,36 @@ def code():
     language = (data.get('language') or 'Python').strip()
     prompt = (
         f'You are an expert programming teacher. Explain the following {language} program in THREE languages.\n\n'
-        'Return your response as a JSON object with exactly these three keys:\n'
-        '- english_explanation: Complete explanation in English including program introduction, purpose of the program, explanation of each line of code, variables and functions, logic and execution flow, input and output explanation, step-by-step working process, and final program summary.\n'
+        'Return your response as a JSON object with exactly these four keys:\n'
+        '- english_explanation: Complete explanation in English including program introduction, purpose of the program, explanation of each line of code, variables and functions, logic and execution flow, input and output explanation, step-by-step working process, and final program summary. Use Markdown headings and bullet points for readability.\n'
         '- tamil_explanation: The SAME complete explanation in simple Tamil, explaining every line of code, variables, functions, program logic step by step, input and output, with practical examples.\n'
-        '- thanglish_explanation: The SAME complete explanation in Thanglish (Tamil words written in English letters), explaining every line of code, variables, functions, program execution step by step, with simple real-world examples.\n\n'
+        '- thanglish_explanation: The SAME complete explanation in Thanglish (Tamil words written in English letters), explaining every line of code, variables, functions, program execution step by step, with simple real-world examples.\n'
+        '- explanation_table: an array of objects {"line": "<line number or range>", "code": "<short code snippet>", "explanation": "<what it does in one clear sentence>"} covering each important line or logical step of the program, between 3 and 20 rows.\n\n'
         'Each explanation must be complete and independent. Do not skip any important details.\n\n'
         f'LANGUAGE: {language}.\n\nCODE:\n{code_text[:12000]}'
     )
     try:
-        result = get_ai().complete_json(TEACHER_SYSTEM, prompt, max_tokens=6000)
+        result = get_ai().complete_json(TEACHER_SYSTEM, prompt, max_tokens=7000)
+        if not isinstance(result, dict):
+            result = {}
+        table = result.get('explanation_table')
+        if not isinstance(table, list):
+            table = []
+        clean_table = []
+        for row in table[:20]:
+            if not isinstance(row, dict):
+                continue
+            line = str(row.get('line', '')).strip()
+            snippet = str(row.get('code', '') or row.get('snippet', '')).strip()
+            meaning = str(row.get('explanation', '') or row.get('description', '')).strip()
+            if not meaning and not snippet:
+                continue
+            clean_table.append({'line': line, 'code': snippet, 'explanation': meaning})
         return jsonify({
             'english_explanation': result.get('english_explanation', 'No English explanation returned.'),
             'tamil_explanation': result.get('tamil_explanation', 'No Tamil explanation returned.'),
-            'thanglish_explanation': result.get('thanglish_explanation', 'No Thanglish explanation returned.')
+            'thanglish_explanation': result.get('thanglish_explanation', 'No Thanglish explanation returned.'),
+            'explanation_table': clean_table,
         }), 200
     except Exception as exc:
         return error(f'AI request failed: {exc}', 502)

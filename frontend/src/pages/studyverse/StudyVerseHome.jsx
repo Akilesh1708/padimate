@@ -1,60 +1,156 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import './studyverse.css';
 
-const tools = [
-  { emoji: '🖼️', icon: 'bi-image', title: 'Image-to-Answer', desc: 'Ask a question about any image and get an instant AI answer.', to: '/studyverse/image-answer', color: '#EF4444' },
-  { emoji: '📄', icon: 'bi-file-earmark-text', title: 'PDF Q&A', desc: 'Chat with your PDFs and get answers with page references.', to: '/studyverse/pdf-qa', color: '#10B981' },
-  { emoji: '📝', icon: 'bi-journal-text', title: 'Notes Generator', desc: 'Turn any topic into crisp, structured revision notes.', to: '/studyverse/notes', color: '#F59E0B' },
-  { emoji: '❓', icon: 'bi-question-square', title: 'Question Generator', desc: 'Generate MCQs with explanations for exam practice.', to: '/studyverse/questions', color: '#8B5CF6' },
-  { emoji: '📝', icon: 'bi-file-earmark-text', title: 'Assignment Generator', desc: 'Generate assignments based on topic and subject with introduction, examples and conclusion.', to: '/studyverse/planner', color: '#10B981' },
-  { emoji: '💼', icon: 'bi-briefcase', title: 'Interview Preparation', desc: 'Technical and HR interview preparation with questions, answers and mock practice.', to: '/studyverse/flashcards', color: '#EF4444' },
-  { emoji: '📄', icon: 'bi-file-person', title: 'Resume Builder', desc: 'Create a professional resume from scratch with AI assistance, templates, live preview, and PDF download.', to: '/studyverse/resume', color: '#6366F1' },
-  { emoji: '💻', icon: 'bi-code-slash', title: 'Code Explainer', desc: 'Understand code line by line in English, Tamil or both.', to: '/studyverse/code', color: '#06B6D4' },
+const TOOLS = [
+  {
+    to: '/studyverse/image-answer',
+    num: '01',
+    icon: 'bi-image',
+    title: 'Image-to-Answer',
+    desc: 'Drop a photo, diagram or question sheet and get a step-by-step answer with explanation.',
+    tags: ['Drag & drop', 'Vision AI'],
+    tone: 'coral',
+    span: 'wide',
+  },
+  {
+    to: '/studyverse/pdf-qa',
+    num: '02',
+    icon: 'bi-file-earmark-text',
+    title: 'PDF Q&A',
+    desc: 'Read your PDF side by side and chat with it. Answers stay grounded in the document with page references.',
+    tags: ['Document viewer', 'Page citations'],
+    tone: 'emerald',
+    span: 'tall',
+  },
+  {
+    to: '/studyverse/notes',
+    num: '03',
+    icon: 'bi-journal-richtext',
+    title: 'Notes Generator',
+    desc: 'Turn any topic into Short, Medium or Detailed notes you can edit, copy and download as PDF.',
+    tags: ['Short & Medium', 'PDF export'],
+    tone: 'amber',
+    span: '',
+  },
+  {
+    to: '/studyverse/questions',
+    num: '04',
+    icon: 'bi-patch-question',
+    title: 'Question Generator',
+    desc: 'Build custom practice sets — Easy, Medium or Hard, MCQs and descriptive — with answers and explanations revealed separately.',
+    tags: ['MCQ + written', 'Answer reveal'],
+    tone: 'violet',
+    span: 'wide',
+  },
+  {
+    to: '/studyverse/planner',
+    num: '05',
+    icon: 'bi-file-earmark-richtext',
+    title: 'Assignment Generator',
+    desc: 'A professional writing studio with page count, fonts, live A4 preview, editing and clean PDF export.',
+    tags: ['Live preview', 'Custom fonts'],
+    tone: 'sky',
+    span: '',
+  },
+  {
+    to: '/studyverse/resume',
+    num: '06',
+    icon: 'bi-person-vcard',
+    title: 'Resume Builder',
+    desc: 'Build a resume section by section, switch between modern templates, let AI polish it and export a crisp PDF.',
+    tags: ['5 templates', 'AI polish'],
+    tone: 'indigo',
+    span: 'tall',
+  },
+  {
+    to: '/studyverse/code',
+    num: '07',
+    icon: 'bi-terminal',
+    title: 'Code Explainer',
+    desc: 'Paste code into a syntax-highlighted editor and get a line-by-line walkthrough in English, Tamil and Thanglish plus a breakdown table.',
+    tags: ['English first', 'Tamil & Tanglish'],
+    tone: 'cyan',
+    span: 'wide',
+  },
+  {
+    to: '/studyverse/flashcards',
+    num: '08',
+    icon: 'bi-mic',
+    title: 'Interview Preparation',
+    desc: 'Practise one question at a time for your role and topic — model answers, explanations and a performance report at the end.',
+    tags: ['Role-based', 'Mock report'],
+    tone: 'rose',
+    span: '',
+  },
 ];
 
 function StudyVerseHome() {
   return (
-    <div className="min-vh-100 py-4" style={{ background: '#FFFFFF' }}>
-      <div className="container">
-        {/* Header */}
-        <div className="card sv-page-header-card mb-4">
-          <div className="sv-page-gradient p-4 p-md-5 text-white rounded-4">
-            <div className="d-flex align-items-center gap-3 mb-3">
-              <div className="sv-page-icon">
-                <i className="bi bi-rocket-takeoff" style={{ fontSize: 24 }}></i>
-              </div>
-              <span className="badge" style={{ background: 'rgba(255,255,255,0.18)', color: '#fff', fontSize: 11 }}>8 AI tools in one place</span>
-            </div>
-            <h2 className="fw-bold mb-2" style={{ fontSize: 28 }}>🚀 StudyVerse</h2>
-            <p className="mb-0" style={{ fontSize: 14, opacity: 0.92, maxWidth: 720 }}>
-              Your all-in-one AI-powered learning workspace. Explore smart tools to learn, practice and improve your skills.
-            </p>
-          </div>
-        </div>
-
-        <div className="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
-          <h5 className="fw-bold mb-0" style={{ fontSize: 16 }}>Explore the toolkit</h5>
-          <span style={{ fontSize: 12, color: '#6b7280' }}><i className="bi bi-lightning-charge me-1" style={{ color: '#F59E0B' }}></i>Pick a tool to get started</span>
-        </div>
-
-        {/* Card Grid */}
-        <div className="row g-4">
-          {tools.map((tool, index) => (
-            <div className="col-12 col-sm-6 col-lg-4" key={tool.to}>
-              <Link to={tool.to} className="sv-card-link" style={{ animationDelay: `${index * 0.05}s` }}>
-                <div className="card sv-tool-card h-100 d-flex flex-column">
-                  <div className="d-flex align-items-start justify-content-between mb-3">
-                    <div className="sv-tool-icon" style={{ background: tool.color }}>
-                      <i className={`bi ${tool.icon}`} style={{ fontSize: 21 }}></i>
-                    </div>
-                    <i className="bi bi-arrow-up-right" style={{ color: 'rgba(255,255,255,0.5)', fontSize: 16 }}></i>
-                  </div>
-                  <h6 className="fw-bold mb-1" style={{ fontSize: 14.5, color: '#fff' }}>{tool.emoji} {tool.title}</h6>
-                  <p className="mb-0 flex-grow-1" style={{ fontSize: 12.5, color: '#D1D5DB', lineHeight: 1.5 }}>{tool.desc}</p>
-                </div>
+    <div className="sv-home-page">
+      <div className="sv-home-shell">
+        <header className="sv-home-hero">
+          <div className="sv-home-hero-copy">
+            <span className="sv-home-eyebrow"><i className="bi bi-stars" aria-hidden="true"></i> 8 AI-powered study tools</span>
+            <h1>StudyVerse</h1>
+            <p>One workspace, eight specialised tools. Each one is designed for a different study moment — understanding, reading, revising, practising, writing and preparing for interviews.</p>
+            <div className="sv-home-hero-actions">
+              <a href="#sv-home-tools" className="sv-home-cta">
+                <i className="bi bi-grid-3x3-gap" aria-hidden="true"></i> Explore tools
+              </a>
+              <Link to="/studyverse/notes" className="sv-home-cta is-ghost">
+                <i className="bi bi-lightning-charge" aria-hidden="true"></i> Start with Notes
               </Link>
             </div>
+          </div>
+          <div className="sv-home-hero-art" aria-hidden="true">
+            <div className="sv-home-art-card is-a"><i className="bi bi-image"></i><span>Image → Answer</span></div>
+            <div className="sv-home-art-card is-b"><i className="bi bi-file-earmark-text"></i><span>Chat with PDF</span></div>
+            <div className="sv-home-art-card is-c"><i className="bi bi-terminal"></i><span>Explain code</span></div>
+            <div className="sv-home-art-card is-d"><i className="bi bi-person-vcard"></i><span>Build resume</span></div>
+            <div className="sv-home-art-glow"></div>
+          </div>
+        </header>
+
+        <div className="sv-home-strip">
+          <div><strong>8</strong><span>Purpose-built tools</span></div>
+          <div><strong>PDF</strong><span>Export where it matters</span></div>
+          <div><strong>AI</strong><span>Real generated content</span></div>
+          <div><strong>EN · தமிழ்</strong><span>Multi-language support</span></div>
+        </div>
+
+        <div className="sv-home-section-head" id="sv-home-tools">
+          <h2>Choose your workspace</h2>
+          <p>Every tool has its own layout and workflow — pick the one that fits what you are doing right now.</p>
+        </div>
+
+        <div className="sv-home-grid">
+          {TOOLS.map((tool, index) => (
+            <Link
+              key={tool.to}
+              to={tool.to}
+              className={`sv-home-tool is-${tool.tone}${tool.span ? ` is-${tool.span}` : ''}`}
+              style={{ animationDelay: `${index * 0.05}s` }}
+            >
+              <div className="sv-home-tool-top">
+                <span className="sv-home-tool-num">{tool.num}</span>
+                <span className="sv-home-tool-icon"><i className={`bi ${tool.icon}`} aria-hidden="true"></i></span>
+              </div>
+              <h3>{tool.title}</h3>
+              <p>{tool.desc}</p>
+              <div className="sv-home-tool-foot">
+                <div className="sv-home-tool-tags">
+                  {tool.tags.map((tag) => <span key={tag}>{tag}</span>)}
+                </div>
+                <span className="sv-home-tool-go" aria-hidden="true"><i className="bi bi-arrow-right"></i></span>
+              </div>
+            </Link>
           ))}
+        </div>
+
+        <div className="sv-home-note">
+          <i className="bi bi-shield-check" aria-hidden="true"></i>
+          <p>All tools run on PadiMate&apos;s existing AI backend. Your saved resumes and generated notes stay tied to your account or this device.</p>
         </div>
       </div>
     </div>

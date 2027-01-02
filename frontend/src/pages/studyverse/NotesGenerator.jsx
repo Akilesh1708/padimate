@@ -1,197 +1,109 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { studyverseAPI } from '../../services/api';
-import StudyVersePage, { getApiError, LoadingSpinner } from './StudyVersePage';
+import StudyVerseMarkdown, { getApiError, safeFilename } from './StudyVerseMarkdown';
+import './studyverse.css';
+import './notes.css';
 
-const LENGTH_OPTIONS = [
+const HISTORY_KEY = 'padimate_sv_notes_history_v1';
+
+const NOTE_TYPES = [
   {
     value: 'short',
     label: 'Short Notes',
-    description: 'Important points, simple definitions and key concepts for quick revision.',
+    tag: 'Quick revision',
+    description: 'Crisp bullets, key definitions and must-remember points.',
+    icon: 'bi-lightning-charge',
   },
   {
     value: 'medium',
     label: 'Medium Notes',
-    description: 'Clear explanations, examples and exam-focused points for semester preparation.',
+    tag: 'Exam ready',
+    description: 'Balanced explanations, examples and structured headings.',
+    icon: 'bi-journal-text',
   },
   {
     value: 'detailed',
     label: 'Detailed Notes',
-    description: 'Complete explanations, examples, applications and in-depth learning.',
+    tag: 'Deep study',
+    description: 'Complete explanations with examples, pros, cons and applications.',
+    icon: 'bi-book',
   },
 ];
 
-const LENGTH_LABELS = LENGTH_OPTIONS.reduce((labels, option) => {
-  labels[option.value] = option.label;
-  return labels;
-}, {});
+const TYPE_LABELS = NOTE_TYPES.reduce((acc, item) => ({ ...acc, [item.value]: item.label }), {});
+const SUGGESTIONS = ['Photosynthesis', 'Binary Search', 'Indian Constitution', 'Machine Learning', 'Cell Division'];
 
-const INLINE_PATTERN = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
-
-function renderInline(text) {
-  return String(text).split(INLINE_PATTERN).map((part, index) => {
-    if (!part) return null;
-    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={index}>{part.slice(2, -2)}</strong>;
-    }
-    if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) {
-      return <code key={index}>{part.slice(1, -1)}</code>;
-    }
-    if (part.length > 2 && part.startsWith('*') && part.endsWith('*')) {
-      return <em key={index}>{part.slice(1, -1)}</em>;
-    }
-    return <React.Fragment key={index}>{part}</React.Fragment>;
-  });
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
-function buildBlocks(markdown) {
-  const lines = String(markdown || '')
-    .replace(/\r\n/g, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .split('\n');
-  const blocks = [];
-  let list = null;
-  let table = null;
-  let key = 0;
-
-  const flushList = () => {
-    if (list) {
-      blocks.push(list);
-      list = null;
-    }
-  };
-
-  const flushTable = () => {
-    if (!table) return;
-    const rows = table.rows.filter((row) => !row.every((cell) => /^:?-{3,}:?$/.test(cell)));
-    if (rows.length) {
-      blocks.push({ type: 'table', header: rows[0], rows: rows.slice(1), key: table.key });
-    }
-    table = null;
-  };
-
-  lines.forEach((rawLine) => {
-    const line = rawLine.trim();
-    const isTableRow = line.startsWith('|') && line.split('|').length >= 3;
-    if (!isTableRow) flushTable();
-
-    if (!line) {
-      flushList();
-      return;
-    }
-    if (/^([-*_])\1{2,}$/.test(line)) {
-      flushList();
-      blocks.push({ type: 'hr', key: key++ });
-      return;
-    }
-
-    if (isTableRow) {
-      flushList();
-      if (!table) table = { rows: [], key: key++ };
-      table.rows.push(line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim()));
-      return;
-    }
-
-    const heading = line.match(/^(#{1,6})\s+(.+)$/);
-    if (heading) {
-      flushList();
-      blocks.push({ type: 'heading', depth: Math.min(heading[1].length, 4), text: heading[2], key: key++ });
-      return;
-    }
-
-    const bullet = line.match(/^[-*•]\s+(.+)$/);
-    const numbered = line.match(/^\d+[.)]\s+(.+)$/);
-    if (bullet || numbered) {
-      const type = bullet ? 'ul' : 'ol';
-      if (!list || list.type !== type) {
-        flushList();
-        list = { type, items: [], key: key++ };
-      }
-      list.items.push((bullet || numbered)[1]);
-      return;
-    }
-
-    flushList();
-    blocks.push({ type: 'paragraph', text: line, key: key++ });
-  });
-
-  flushList();
-  flushTable();
-  return blocks;
+function estimateReadTime(text) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean).length;
+  return { words, minutes: Math.max(1, Math.ceil(words / 180)) };
 }
-
-function NotesContent({ markdown }) {
-  return (
-    <div className="sv-notes-doc">
-      {buildBlocks(markdown).map((block) => {
-        if (block.type === 'hr') return <hr key={block.key} />;
-        if (block.type === 'heading') {
-          const Tag = block.depth <= 1 ? 'h3' : block.depth === 2 ? 'h4' : block.depth === 3 ? 'h5' : 'h6';
-          return <Tag key={block.key}>{renderInline(block.text)}</Tag>;
-        }
-        if (block.type === 'ul' || block.type === 'ol') {
-          const Tag = block.type;
-          return (
-            <Tag key={block.key}>
-              {block.items.map((item, index) => <li key={index}>{renderInline(item)}</li>)}
-            </Tag>
-          );
-        }
-        if (block.type === 'table') {
-          return (
-            <div className="sv-notes-table-wrap" key={block.key}>
-              <table className="sv-notes-table">
-                <thead>
-                  <tr>{block.header.map((cell, index) => <th key={index}>{renderInline(cell)}</th>)}</tr>
-                </thead>
-                <tbody>
-                  {block.rows.map((row, rowIndex) => (
-                    <tr key={rowIndex}>
-                      {row.map((cell, cellIndex) => <td key={cellIndex}>{renderInline(cell)}</td>)}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          );
-        }
-        return <p key={block.key}>{renderInline(block.text)}</p>;
-      })}
-    </div>
-  );
-}
-
-const safeFilename = (value) => {
-  const cleaned = String(value || 'PadiMate Notes')
-    .replace(/[\\/:*?"<>|]+/g, '-')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 80);
-  return cleaned || 'PadiMate Notes';
-};
 
 function NotesGenerator() {
   const [topic, setTopic] = useState('');
-  const [length, setLength] = useState('detailed');
+  const [level, setLevel] = useState('medium');
   const [notes, setNotes] = useState('');
   const [generatedTopic, setGeneratedTopic] = useState('');
-  const [generatedLength, setGeneratedLength] = useState('detailed');
+  const [generatedLevel, setGeneratedLevel] = useState('medium');
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [history, setHistory] = useState(loadHistory);
+  const [activeHistoryId, setActiveHistoryId] = useState(null);
   const pdfRef = useRef(null);
 
-  const generateNotes = async () => {
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 6)));
+    } catch {
+      /* storage may be unavailable — notes still work in memory */
+    }
+  }, [history]);
+
+  const stats = useMemo(() => estimateReadTime(notes), [notes]);
+
+  const persistToHistory = (entry) => {
+    setHistory((prev) => [entry, ...prev.filter((item) => item.id !== entry.id)].slice(0, 6));
+  };
+
+  const generateNotes = async (event) => {
+    event?.preventDefault();
     if (!topic.trim()) {
-      setError('Please enter a topic.');
+      setError('Please enter a topic to generate notes.');
       return;
     }
     setLoading(true);
     setError('');
+    setCopied(false);
     try {
-      const res = await studyverseAPI.notes({ topic: topic.trim(), level: length, length, detail: length });
-      setNotes(res.data.notes || 'No notes returned.');
-      setGeneratedTopic(topic.trim());
-      setGeneratedLength(length);
+      const cleanTopic = topic.trim();
+      const res = await studyverseAPI.notes({ topic: cleanTopic, level, length: level, detail: level });
+      const generated = res.data?.notes || 'No notes returned.';
+      setNotes(generated);
+      setGeneratedTopic(cleanTopic);
+      setGeneratedLevel(res.data?.level || level);
+      setEditing(false);
+      const entry = {
+        id: `${Date.now()}`,
+        topic: cleanTopic,
+        level: res.data?.level || level,
+        notes: generated,
+        createdAt: new Date().toISOString(),
+      };
+      persistToHistory(entry);
+      setActiveHistoryId(entry.id);
     } catch (err) {
       setError(getApiError(err));
     } finally {
@@ -199,31 +111,39 @@ function NotesGenerator() {
     }
   };
 
-  const handleGenerate = (e) => {
-    e.preventDefault();
-    generateNotes();
+  const copyNotes = async () => {
+    if (!notes) return;
+    try {
+      await navigator.clipboard.writeText(notes);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Could not copy notes. Please select the text and copy manually.');
+    }
   };
 
-  const handleDownload = async () => {
-    if (!notes || !pdfRef.current || downloading) return;
+  const downloadPDF = async () => {
+    if (!notes || downloading) return;
     setDownloading(true);
     setError('');
     try {
+      if (editing) {
+        setEditing(false);
+        await new Promise((resolve) => setTimeout(resolve, 220));
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const node = pdfRef.current;
+      if (!node) throw new Error('Preview not ready');
       const module = await import('html2pdf.js');
       const html2pdf = module.default || module;
       await html2pdf().set({
         margin: [12, 12, 15, 12],
-        filename: `${safeFilename(generatedTopic || topic)}.pdf`,
+        filename: `${safeFilename(generatedTopic || topic, 'PadiMate Notes')}.pdf`,
         image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: '#ffffff',
-          logging: false,
-        },
+        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak: { mode: ['css', 'legacy'], avoid: ['h3', 'h4', 'h5', 'h6', 'li'] },
-      }).from(pdfRef.current).save();
+        pagebreak: { mode: ['css', 'legacy'], avoid: ['h3', 'h4', 'h5', 'h6', 'li', 'tr'] },
+      }).from(node).save();
     } catch (err) {
       setError('Could not create the PDF. Please try again.');
     } finally {
@@ -231,104 +151,293 @@ function NotesGenerator() {
     }
   };
 
+  const openHistoryItem = (item) => {
+    setTopic(item.topic);
+    setLevel(item.level);
+    setNotes(item.notes);
+    setGeneratedTopic(item.topic);
+    setGeneratedLevel(item.level);
+    setEditing(false);
+    setError('');
+    setActiveHistoryId(item.id);
+  };
+
+  const deleteHistoryItem = (id, event) => {
+    event?.stopPropagation();
+    setHistory((prev) => prev.filter((item) => item.id !== id));
+    if (activeHistoryId === id) setActiveHistoryId(null);
+  };
+
   return (
-    <StudyVersePage emoji="📝" icon="bi-journal-text" title="Notes Generator"
-      description="Convert any topic into structured, exam-ready notes in seconds.">
-      <form onSubmit={handleGenerate}>
-        <div className="card mb-4" style={{ borderRadius: 16, border: 'none' }}>
-          <div className="card-body p-4">
-            <div className="row g-3 align-items-end">
-              <div className="col-md-8 col-lg-9">
-                <label className="form-label fw-semibold">Topic</label>
-                <input className="form-control" value={topic} onChange={(e) => setTopic(e.target.value)}
-                  placeholder="e.g. Photosynthesis, Binary Search, Indian Constitution" disabled={loading} />
+    <div className="sv-notes-page">
+      <div className="sv-notes-shell">
+        <div className="sv-notes-top">
+          <Link to="/studyverse" className="sv-back-link sv-notes-back">
+            <i className="bi bi-arrow-left" aria-hidden="true"></i> Back to StudyVerse
+          </Link>
+          <span className="sv-notes-brand"><i className="bi bi-journal-richtext" aria-hidden="true"></i> Study Notebook</span>
+        </div>
+
+        <header className="sv-notes-header">
+          <div>
+            <span className="sv-notes-eyebrow">NOTE-TAKING WORKSPACE</span>
+            <h1>Notes Generator</h1>
+            <p>Turn any topic into a tidy notebook page you can edit, copy and download as a PDF.</p>
+          </div>
+          <div className="sv-notes-header-badge" aria-hidden="true">
+            <i className="bi bi-pencil-square"></i>
+            <span>Write · Edit · Revise</span>
+          </div>
+        </header>
+
+        <div className="sv-notes-layout">
+          <aside className="sv-notes-desk">
+            <form className="sv-notes-panel" onSubmit={generateNotes}>
+              <div className="sv-notes-panel-head">
+                <span className="sv-notes-step">01</span>
+                <div>
+                  <h2>Pick your topic</h2>
+                  <p>What are you studying today?</p>
+                </div>
               </div>
-              <div className="col-md-4 col-lg-3 d-grid">
-                <button type="submit" className="btn btn-primary" disabled={loading || !topic.trim()}
-                  style={{ background: 'linear-gradient(135deg, #4F46E5, #7C3AED)', border: 'none', borderRadius: 10, fontSize: 13 }}>
-                  {loading ? <><LoadingSpinner small />Generating</> : <><i className="bi bi-magic me-1"></i>Generate Notes</>}
+              <label className="sv-visually-hidden" htmlFor="sv-notes-topic">Topic</label>
+              <input
+                id="sv-notes-topic"
+                className="sv-notes-input"
+                value={topic}
+                onChange={(event) => setTopic(event.target.value)}
+                placeholder="e.g. Photosynthesis, Binary Search..."
+                disabled={loading}
+                maxLength={120}
+              />
+              <div className="sv-notes-tags">
+                {SUGGESTIONS.map((suggestion) => (
+                  <button key={suggestion} type="button" className="sv-notes-tag" onClick={() => setTopic(suggestion)} disabled={loading}>
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+
+              <div className="sv-notes-divider"></div>
+
+              <div className="sv-notes-panel-head">
+                <span className="sv-notes-step">02</span>
+                <div>
+                  <h2>Choose note depth</h2>
+                  <p>How detailed should your notebook be?</p>
+                </div>
+              </div>
+              <div className="sv-notes-type-list" role="group" aria-label="Note length">
+                {NOTE_TYPES.map((option) => {
+                  const selected = level === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={`sv-notes-type${selected ? ' is-selected' : ''}`}
+                      onClick={() => setLevel(option.value)}
+                      disabled={loading}
+                      aria-pressed={selected}
+                    >
+                      <span className="sv-notes-type-icon"><i className={`bi ${option.icon}`} aria-hidden="true"></i></span>
+                      <span className="sv-notes-type-copy">
+                        <span className="sv-notes-type-title">{option.label} <em>{option.tag}</em></span>
+                        <span className="sv-notes-type-desc">{option.description}</span>
+                      </span>
+                      <span className="sv-notes-radio" aria-hidden="true">{selected && <i className="bi bi-check-lg"></i>}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button type="submit" className="sv-notes-generate-btn" disabled={loading || !topic.trim()}>
+                {loading ? (
+                  <><span className="spinner-border spinner-border-sm" aria-hidden="true"></span> Writing notes...</>
+                ) : (
+                  <><i className="bi bi-magic" aria-hidden="true"></i> Generate Notes</>
+                )}
+              </button>
+            </form>
+
+            <div className="sv-notes-panel sv-notes-recent-panel">
+              <div className="sv-notes-recent-head">
+                <h2><i className="bi bi-clock-history" aria-hidden="true"></i> Recent notebooks</h2>
+                <span>{history.length}</span>
+              </div>
+              {history.length === 0 ? (
+                <p className="sv-notes-recent-empty">Generated notes will be saved here on this device for quick access.</p>
+              ) : (
+                <ul className="sv-notes-recent-list">
+                  {history.map((item) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className={`sv-notes-recent-item${activeHistoryId === item.id ? ' is-active' : ''}`}
+                        onClick={() => openHistoryItem(item)}
+                      >
+                        <span className="sv-notes-recent-icon"><i className="bi bi-file-earmark-text" aria-hidden="true"></i></span>
+                        <span className="sv-notes-recent-copy">
+                          <strong>{item.topic}</strong>
+                          <small>{TYPE_LABELS[item.level] || item.level}</small>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="sv-notes-recent-delete"
+                        onClick={(event) => deleteHistoryItem(item.id, event)}
+                        aria-label={`Delete ${item.topic} from recent notebooks`}
+                      >
+                        <i className="bi bi-x-lg" aria-hidden="true"></i>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </aside>
+
+          <section className="sv-notes-workspace" aria-label="Notebook workspace">
+            <div className="sv-notes-toolbar">
+              <div className="sv-notes-toolbar-left">
+                <button
+                  type="button"
+                  className={`sv-notes-tool${!editing ? ' is-active' : ''}`}
+                  onClick={() => setEditing(false)}
+                  disabled={!notes || loading}
+                >
+                  <i className="bi bi-eye" aria-hidden="true"></i> Preview
+                </button>
+                <button
+                  type="button"
+                  className={`sv-notes-tool${editing ? ' is-active' : ''}`}
+                  onClick={() => setEditing(true)}
+                  disabled={!notes || loading}
+                >
+                  <i className="bi bi-pencil" aria-hidden="true"></i> Edit
+                </button>
+              </div>
+              <div className="sv-notes-toolbar-right">
+                <button type="button" className="sv-notes-tool" onClick={copyNotes} disabled={!notes || loading}>
+                  <i className={`bi ${copied ? 'bi-check2' : 'bi-copy'}`} aria-hidden="true"></i> {copied ? 'Copied' : 'Copy'}
+                </button>
+                <button type="button" className="sv-notes-tool is-primary" onClick={downloadPDF} disabled={!notes || loading || downloading}>
+                  {downloading ? (
+                    <><span className="spinner-border spinner-border-sm" aria-hidden="true"></span> Preparing...</>
+                  ) : (
+                    <><i className="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</>
+                  )}
                 </button>
               </div>
             </div>
 
-            <div className="mt-3">
-              <label className="form-label fw-semibold mb-2">Note length</label>
-              <div className="row g-2">
-                {LENGTH_OPTIONS.map((option) => {
-                  const selected = length === option.value;
-                  return (
-                    <div className="col-12 col-md-4" key={option.value}>
-                      <button
-                        type="button"
-                        className={`sv-notes-length-card${selected ? ' selected' : ''}`}
-                        onClick={() => setLength(option.value)}
-                        disabled={loading}
-                        aria-pressed={selected}
-                      >
-                        <div className="d-flex align-items-center justify-content-between gap-2">
-                          <span className="fw-semibold" style={{ fontSize: 13 }}>{option.label}</span>
-                          {selected && <i className="bi bi-check-circle-fill" style={{ color: '#7C3AED', fontSize: 14 }}></i>}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: '#6b7280', lineHeight: 1.45, marginTop: 4 }}>
-                          {option.description}
-                        </div>
-                      </button>
+            {error && (
+              <div className="sv-alert sv-notes-alert" role="alert">
+                <i className="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                <div>
+                  <strong>Could not finish that</strong>
+                  <p>{error}</p>
+                </div>
+                <button type="button" className="sv-alert-close" onClick={() => setError('')} aria-label="Dismiss error">
+                  <i className="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+              </div>
+            )}
+
+            {loading && (
+              <div className="sv-notes-paper sv-notes-paper-loading" aria-label="Generating notes">
+                <div className="sv-notes-loading-head">
+                  <span className="spinner-border" aria-hidden="true"></span>
+                  <div>
+                    <strong>Opening a fresh notebook page</strong>
+                    <span>Structuring headings, definitions and revision points...</span>
+                  </div>
+                </div>
+                <span className="sv-skel-line" style={{ width: '58%' }}></span>
+                <span className="sv-skel-line" style={{ width: '94%' }}></span>
+                <span className="sv-skel-line" style={{ width: '86%' }}></span>
+                <span className="sv-skel-line" style={{ width: '72%' }}></span>
+                <span className="sv-skel-line" style={{ width: '90%' }}></span>
+              </div>
+            )}
+
+            {!loading && !notes && (
+              <div className="sv-notes-empty">
+                <div className="sv-notes-empty-paper" aria-hidden="true">
+                  <span></span><span></span><span></span><span></span>
+                </div>
+                <h2>Your notebook page is waiting</h2>
+                <p>Enter a topic on the left, choose Short or Medium notes, and press <strong>Generate Notes</strong>.</p>
+                <div className="sv-notes-empty-points">
+                  <span><i className="bi bi-check2-circle" aria-hidden="true"></i> Structured headings &amp; bullets</span>
+                  <span><i className="bi bi-check2-circle" aria-hidden="true"></i> Edit before exporting</span>
+                  <span><i className="bi bi-check2-circle" aria-hidden="true"></i> Clean PDF download</span>
+                </div>
+              </div>
+            )}
+
+            {!loading && notes && (
+              <div className="sv-notes-paper-wrap">
+                <div className="sv-notes-binder" aria-hidden="true">
+                  {Array.from({ length: 9 }).map((_, index) => <span key={index}></span>)}
+                </div>
+                {editing ? (
+                  <div className="sv-notes-editor-shell">
+                    <div className="sv-notes-paper-meta">
+                      <span className="sv-notes-paper-chip">{generatedTopic || topic}</span>
+                      <span className="sv-notes-paper-chip is-soft">{TYPE_LABELS[generatedLevel] || generatedLevel}</span>
+                      <span className="sv-notes-editor-hint"><i className="bi bi-pencil-square" aria-hidden="true"></i> Editing Markdown — preview updates live</span>
                     </div>
-                  );
-                })}
+                    <label className="sv-visually-hidden" htmlFor="sv-notes-editor">Edit generated notes</label>
+                    <textarea
+                      id="sv-notes-editor"
+                      className="sv-notes-editor"
+                      value={notes}
+                      onChange={(event) => setNotes(event.target.value)}
+                      spellCheck="false"
+                    />
+                    <div className="sv-notes-paper-foot">
+                      <span>{stats.words} words</span>
+                      <span>·</span>
+                      <span>{stats.minutes} min read</span>
+                      <span>·</span>
+                      <span>Edits are included in PDF and copy</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    ref={pdfRef}
+                    className="sv-notes-paper sv-notes-print"
+                  >
+                    <div className="sv-notes-print-head">
+                      <div className="sv-notes-print-brand">PadiMate · StudyVerse Notes</div>
+                      <h1>{generatedTopic || topic}</h1>
+                      <div className="sv-notes-print-meta">
+                        <span>{TYPE_LABELS[generatedLevel] || generatedLevel}</span>
+                        <span>{new Date().toLocaleDateString()}</span>
+                        <span>{stats.words} words</span>
+                      </div>
+                    </div>
+                    <div className="sv-notes-print-body">
+                      <StudyVerseMarkdown markdown={notes} />
+                    </div>
+                    <div className="sv-notes-print-foot">
+                      <span>Generated with PadiMate StudyVerse</span>
+                      <span>{stats.minutes} min read</span>
+                    </div>
+                  </div>
+                )}
+                {!editing && (
+                  <div className="sv-notes-paper-foot sv-notes-paper-foot-outside">
+                    <span><i className="bi bi-pencil me-1" aria-hidden="true"></i>Switch to Edit to change any part of these notes</span>
+                    <span>{stats.words} words · {stats.minutes} min read</span>
+                  </div>
+                )}
               </div>
-            </div>
-
-            <div className="mt-3 d-flex gap-2 flex-wrap">
-              <span className="text-muted" style={{ fontSize: 12 }}>Try:</span>
-              {['Gravity', 'Cell Division', 'Machine Learning'].map((suggestion) => (
-                <button type="button" key={suggestion} className="sv-chip" onClick={() => setTopic(suggestion)} disabled={loading}>{suggestion}</button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </form>
-      {error && <div className="alert alert-danger py-2 mb-3" style={{ fontSize: 13 }}><i className="bi bi-exclamation-triangle me-2"></i>{error}</div>}
-      <div className="card" style={{ borderRadius: 16, border: 'none' }}>
-        <div className="card-body p-4">
-          <div className="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
-            <h5 className="fw-bold mb-0" style={{ fontSize: 15 }}><i className="bi bi-journal-text me-2" style={{ color: '#4F46E5' }}></i>Generated Notes</h5>
-            {notes && <span className="badge" style={{ background: 'rgba(79,70,229,0.1)', color: '#4F46E5', fontSize: 11 }}>{LENGTH_LABELS[generatedLength]}</span>}
-          </div>
-
-          {notes && !loading && (
-            <div className="d-flex gap-2 flex-wrap mb-3">
-              <button type="button" className="btn btn-sm btn-outline-primary" onClick={generateNotes} disabled={downloading}
-                style={{ borderRadius: 9, fontSize: 12 }}>
-                <i className="bi bi-arrow-clockwise me-1"></i>Regenerate Notes
-              </button>
-              <button type="button" className="btn btn-sm btn-primary" onClick={handleDownload} disabled={downloading}
-                style={{ background: 'linear-gradient(135deg, #4F46E5, #7C3AED)', border: 'none', borderRadius: 9, fontSize: 12 }}>
-                {downloading ? <><LoadingSpinner small />Preparing PDF...</> : <>📥 Download as PDF</>}
-              </button>
-            </div>
-          )}
-
-          {loading && <div className="text-center py-5"><LoadingSpinner /></div>}
-          {notes && !loading && (
-            <div
-              ref={pdfRef}
-              className="sv-notes-pdf p-3 p-md-4 rounded-3"
-              style={{ background: '#fff', border: '1px solid #e5e7eb' }}
-            >
-              <div className="sv-notes-pdf-header">
-                <div className="sv-notes-pdf-brand">PadiMate • StudyVerse</div>
-                <h1>{generatedTopic || topic}</h1>
-                <div className="sv-notes-pdf-length">{LENGTH_LABELS[generatedLength]}</div>
-              </div>
-              <NotesContent markdown={notes} />
-              <div className="sv-notes-pdf-footer">Generated with PadiMate StudyVerse</div>
-            </div>
-          )}
-          {!notes && !loading && <p className="text-center py-5 mb-0" style={{ color: '#9ca3af', fontSize: 13 }}>Your notes will appear here.</p>}
+            )}
+          </section>
         </div>
       </div>
-    </StudyVersePage>
+    </div>
   );
 }
 
