@@ -234,26 +234,50 @@ def _resolve_department_selection(college, data):
 
 
 def _student_eligible_department(assessment, student):
-    """Department eligibility by ID when the assessment stores IDs
-    (falling back to the student's canonical department key so legacy
-    students without a saved ID still match); legacy name matching
-    when the assessment has no IDs (blank = All)."""
+    """Strict ID-based eligibility (no name-only matching at runtime):
+
+    - Assessment has department_ids: eligible iff the student's saved
+      department_id is one of them (and same college, checked by caller
+      via _assigned_students / endpoint guards).
+    - Legacy assessments without IDs: canonical name-key matching via
+      _dept_match (blank = All Departments); preserved untouched so
+      existing single-department records keep working.
+    Students whose department_id is missing are backfilled from their
+    saved department name at startup (see backfill_department_ids), so
+    they still match by ID afterwards."""
     ids = assessment.department_ids or []
     if ids:
-        s_key = department_key(student.department)
-        if student.department_id:
-            try:
-                if int(student.department_id) in ids:
-                    return True
-            except (TypeError, ValueError):
-                pass
-        # resolve ID -> name key via the college department list
-        college = College.query.get(assessment.college_id)
-        depts = _college_departments(college)
-        wanted_keys = {department_key(depts[i - 1]) for i in ids
-                       if isinstance(i, int) and 1 <= i <= len(depts)}
-        return bool(s_key) and s_key in wanted_keys
+        if not student.department_id:
+            return False
+        try:
+            return int(student.department_id) in [int(i) for i in ids]
+        except (TypeError, ValueError):
+            return False
     return _dept_match(assessment.department, student.department)
+
+
+def backfill_department_ids():
+    """One-time repair: fill students.department_id from the saved
+    department name (canonical key) within their college's list.
+    Idempotent; never overwrites an existing ID."""
+    patched = 0
+    colleges = {}
+    for stu in Student.query.filter(Student.department_id.is_(None),
+                                    Student.college_id.isnot(None),
+                                    Student.department.isnot(None)).all():
+        if stu.id not in colleges:
+            colleges[stu.id] = _college_departments(College.query.get(stu.college_id))
+        key = department_key(stu.department)
+        if not key:
+            continue
+        match = next((i + 1 for i, d in enumerate(colleges[stu.id])
+                      if department_key(d) == key), None)
+        if match:
+            stu.department_id = match
+            patched += 1
+    if patched:
+        db.session.commit()
+    return patched
 
 
 def _assessment_items(assessment):
@@ -2132,7 +2156,7 @@ def start_student_assessment(assessment_id):
     if err:
         return err
     assessment = CollegeAssessment.query.get_or_404(assessment_id)
-    if student.college_id != assessment.college_id or not _is_assigned(student, assessment):
+    if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
         return _error('This assessment is not published yet', 403)
@@ -2167,7 +2191,7 @@ def record_student_violation(assessment_id):
     if err:
         return err
     assessment = CollegeAssessment.query.get_or_404(assessment_id)
-    if student.college_id != assessment.college_id or not _is_assigned(student, assessment):
+    if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     data = request.get_json(silent=True) or {}
     event_type = (data.get('event_type') or '').strip()
@@ -2215,7 +2239,7 @@ def run_student_programming(assessment_id):
     if err:
         return err
     assessment = CollegeAssessment.query.get_or_404(assessment_id)
-    if student.college_id != assessment.college_id or not _is_assigned(student, assessment):
+    if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
         return _error('This assessment is not published yet', 403)
@@ -2270,7 +2294,7 @@ def get_student_assessment(assessment_id):
     if err:
         return err
     assessment = CollegeAssessment.query.get_or_404(assessment_id)
-    if student.college_id != assessment.college_id or not _is_assigned(student, assessment):
+    if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
         return _error('This assessment is not published yet', 403)
@@ -2331,7 +2355,7 @@ def submit_student_assessment(assessment_id):
     if err:
         return err
     assessment = CollegeAssessment.query.get_or_404(assessment_id)
-    if student.college_id != assessment.college_id or not _is_assigned(student, assessment):
+    if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
         return _error('This assessment is not published yet', 403)

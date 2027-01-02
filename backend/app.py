@@ -139,6 +139,13 @@ def create_app():
                         db.session.commit()
                     except Exception:
                         db.session.rollback()
+            # Backfill department_id for students registered before the
+            # column existed (derived from their saved department name).
+            try:
+                from routes.college import backfill_department_ids as _bf_dept
+                _bf_dept()
+            except Exception:
+                db.session.rollback()
             # Backfill display snapshots for existing college students.
             try:
                 from models import College as _College2, Student as _Student2
