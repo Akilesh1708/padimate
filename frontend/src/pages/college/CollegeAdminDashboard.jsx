@@ -25,7 +25,7 @@ const blankForm = (subject = '') => ({
   difficulty: 'Easy', marks: 1,
 });
 const emptyAssessmentForm = () => ({
-  name: '', subject: '', department: '', year: '', section: '', question_type: 'mcq',
+  name: '', subject: '', department: '', department_ids: [], year: '', section: '', question_type: 'mcq',
   duration_minutes: '', passing_marks: '', start_at: '', end_at: '',
 });
 const blankProgForm = (subject = '') => ({
@@ -53,9 +53,28 @@ function CollegeAdminDashboard() {
   const [selectedCollegeId, setSelectedCollegeId] = useState(user?.college_id || '');
   const scopeCollege = colleges.find((c) => String(c.id) === String(selectedCollegeId || user?.college_id));
   const scopeDepartments = (scopeCollege?.departments || []).filter(Boolean);
-  const departmentOptions = scopeDepartments.length ? scopeDepartments : ['CSE', 'AIDS', 'ECE', 'MECH', 'CSBS'];
+  // Mirror the backend resolution list: configured first, standard always selectable.
+  const STANDARD_DEPTS = ['CSE', 'AIDS', 'ECE', 'MECH', 'CSBS', 'IT', 'EEE'];
+  const departmentOptions = scopeDepartments.length
+    ? [...scopeDepartments, ...STANDARD_DEPTS.filter((d) => !scopeDepartments.includes(d))]
+    : STANDARD_DEPTS;
 
   const [assessmentForm, setAssessmentForm] = useState(emptyAssessmentForm());
+  const [deptOpen, setDeptOpen] = useState(false);
+  const toggleDeptId = (id) => {
+    setAssessmentForm((prev) => {
+      const cur = prev.department_ids || [];
+      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].sort((a, b) => a - b);
+      return { ...prev, department_ids: next, department: next.length ? (departmentOptions[next[0] - 1] || prev.department || '') : '' };
+    });
+  };
+  const toggleSelectAllDepts = (checked) => {
+    setAssessmentForm((prev) => ({
+      ...prev,
+      department_ids: checked ? departmentOptions.map((_, i) => i + 1) : [],
+      department: checked ? (departmentOptions[0] || '') : '',
+    }));
+  };
   const [creating, setCreating] = useState(false);
   const [editingAssessmentId, setEditingAssessmentId] = useState(null);
   const [currentAssessment, setCurrentAssessment] = useState(null);
@@ -289,7 +308,8 @@ function CollegeAdminDashboard() {
           name: f.name.trim(),
           subject: f.subject.trim(),
           question_type: f.question_type || 'mcq',
-          department: f.department.trim(),
+          department_ids: f.department_ids || [],
+          department: (f.department_ids || []).length ? (departmentOptions[f.department_ids[0] - 1] || f.department.trim()) : '',
           year: f.year.trim(),
           section: f.section.trim(),
           duration_minutes: duration,
@@ -307,7 +327,8 @@ function CollegeAdminDashboard() {
         name: f.name.trim(),
         subject: f.subject.trim(),
         question_type: f.question_type || 'mcq',
-        department: f.department.trim(),
+        department_ids: f.department_ids || [],
+        department: (f.department_ids || []).length ? (departmentOptions[f.department_ids[0] - 1] || f.department.trim()) : '',
         year: f.year.trim(),
         section: f.section.trim(),
         duration_minutes: duration,
@@ -364,6 +385,7 @@ function CollegeAdminDashboard() {
       setEditingAssessmentId(a.id);
       setAssessmentForm({
         name: d.name, subject: d.subject || '', question_type: d.question_type || 'mcq', department: d.department || '',
+        department_ids: d.department_ids || (d.department ? [departmentOptions.indexOf(d.department) + 1].filter((x) => x > 0) : []),
         year: d.year || '', section: d.section || '',
         duration_minutes: d.duration_minutes, passing_marks: d.passing_marks,
         start_at: toLocalInput(d.start_at), end_at: toLocalInput(d.end_at),
@@ -1129,15 +1151,51 @@ function CollegeAdminDashboard() {
                     {inp(assessmentForm, 'subject', setAssessmentForm, { required: true, placeholder: 'e.g. Mathematics' })}
                   </div>
                   <div className="col-md-3">
-                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Department</label>
-                    <select className="form-control" style={fld} value={assessmentForm.department || ''}
-                      onChange={(e) => setAssessmentForm({ ...assessmentForm, department: e.target.value })}>
-                      <option value="">All Departments</option>
-                      {assessmentForm.department && !departmentOptions.includes(assessmentForm.department) && (
-                        <option value={assessmentForm.department}>{assessmentForm.department} (existing)</option>
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Departments</label>
+                    <div style={{ position: 'relative' }}>
+                      <button type="button" className="form-control text-start d-flex flex-wrap gap-1 align-items-center"
+                        style={{ ...fld, minHeight: 38, height: 'auto', padding: '6px 10px' }}
+                        onClick={() => setDeptOpen((o) => !o)}>
+                        {(assessmentForm.department_ids || []).length === 0 ? (
+                          <span className="text-muted">All Departments</span>
+                        ) : (assessmentForm.department_ids || []).map((id) => (
+                          <span key={id} className="badge" style={{ background: '#e0e7ff', color: '#3730a3', fontSize: 11 }}>
+                            {departmentOptions[id - 1] || id}
+                            <span role="button" className="ms-1" onClick={(e) => { e.stopPropagation(); toggleDeptId(id); }}>×</span>
+                          </span>
+                        ))}
+                        <i className={`bi ${deptOpen ? 'bi-chevron-up' : 'bi-chevron-down'} ms-auto`} style={{ fontSize: 10 }}></i>
+                      </button>
+                      {deptOpen && (
+                        <>
+                          <div onClick={() => setDeptOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40 }}></div>
+                          <div style={{
+                            position: 'absolute', top: 'calc(100% + 4px)', left: 0, zIndex: 41, width: 280, maxWidth: '90vw',
+                            maxHeight: 260, overflowY: 'auto', background: '#fff', border: '1px solid #d1d5db', borderRadius: 10,
+                            padding: 6, boxShadow: '0 16px 40px rgba(0,0,0,.18)',
+                          }}>
+                            <label className="d-flex align-items-center gap-2 px-2 py-1" style={{ fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
+                              <input type="checkbox"
+                                checked={(assessmentForm.department_ids || []).length === departmentOptions.length && departmentOptions.length > 0}
+                                onChange={(e) => toggleSelectAllDepts(e.target.checked)} />
+                              Select All Departments
+                            </label>
+                            <hr className="my-1" />
+                            {departmentOptions.map((d, i) => (
+                              <label key={d} className="d-flex align-items-center gap-2 px-2 py-1" style={{ fontSize: 13, cursor: 'pointer' }}>
+                                <input type="checkbox"
+                                  checked={(assessmentForm.department_ids || []).includes(i + 1)}
+                                  onChange={() => toggleDeptId(i + 1)} />
+                                {d}
+                              </label>
+                            ))}
+                            {assessmentForm.department && !departmentOptions.includes(assessmentForm.department) && (
+                              <div className="px-2 py-1 text-muted" style={{ fontSize: 12 }}>Existing: {assessmentForm.department}</div>
+                            )}
+                          </div>
+                        </>
                       )}
-                      {departmentOptions.map((d) => <option key={d} value={d}>{d}</option>)}
-                    </select>
+                    </div>
                   </div>
                   <div className="col-md-3">
                     <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Year (blank = all)</label>

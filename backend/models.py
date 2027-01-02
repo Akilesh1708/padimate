@@ -758,7 +758,8 @@ class CollegeAssessment(db.Model):
     name = db.Column(db.String(300), nullable=False)
     subject = db.Column(db.String(100), default='')
     question_type = db.Column(db.String(20), default='mcq')  # mcq | programming
-    department = db.Column(db.String(100), default='')  # blank = all departments in college
+    department = db.Column(db.String(100), default='')  # legacy/display: first selected dept name or blank=all
+    department_ids = db.Column(db.JSON, default=list)  # selected department IDs (1-based college list indexes); []=all
     year = db.Column(db.String(20), default='')
     section = db.Column(db.String(20), default='')
     duration_minutes = db.Column(db.Integer, default=60)
@@ -773,11 +774,34 @@ class CollegeAssessment(db.Model):
     assigned_student_ids = db.Column(db.JSON, default=list)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
+    def _department_names(self):
+        # Display names for selected department IDs, resolved against the
+        # college's department list; falls back to the legacy single value.
+        ids = self.department_ids or []
+        if not ids:
+            return [self.department] if str(self.department or '').strip() else []
+        college = College.query.get(self.college_id) if self.college_id else None
+        depts = []
+        if college is not None:
+            raw = [str(d).strip() for d in (college.departments or []) if str(d).strip()]
+            depts = raw + [d for d in DEFAULT_DEPARTMENTS if d not in raw]
+        names = []
+        for did in ids:
+            try:
+                idx = int(did) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= idx < len(depts):
+                names.append(depts[idx])
+        return names or ([self.department] if str(self.department or '').strip() else [])
+
     def to_dict(self):
         return {
             'id': self.id, 'college_id': self.college_id, 'created_by': self.created_by,
             'name': self.name, 'subject': self.subject, 'question_type': self.question_type or 'mcq',
             'department': self.department,
+            'department_ids': self.department_ids or [],
+            'department_names': self._department_names(),
             'year': self.year, 'section': self.section,
             'duration_minutes': self.duration_minutes, 'total_marks': self.total_marks,
             'passing_marks': self.passing_marks,

@@ -51,6 +51,10 @@ def create_app():
                 db.session.execute(text(
                     "ALTER TABLE college_assessments ADD COLUMN question_type VARCHAR(20) DEFAULT 'mcq'"))
                 db.session.commit()
+            if 'department_ids' not in cols:
+                db.session.execute(text(
+                    "ALTER TABLE college_assessments ADD COLUMN department_ids JSON"))
+                db.session.commit()
         except Exception:
             db.session.rollback()
         try:

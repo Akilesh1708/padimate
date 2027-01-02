@@ -186,6 +186,76 @@ def _canonical_department(college, value, allow_existing=None):
     return None, 'Invalid department for this college'
 
 
+def _resolve_department_selection(college, data):
+    """Resolve multi-department selection for create/update.
+
+    Accepts department_ids (preferred), departments/department names
+    (legacy single value or list), or none (= All Departments).
+    Returns (ids, display_name, error): ids are unique ints in college
+    list order; display_name mirrors the first selection for the legacy
+    `department` column ('' when All)."""
+    depts_all = _college_departments(college)
+    raw_ids = data.get('department_ids')
+    ids = []
+    if raw_ids is not None:
+        if not isinstance(raw_ids, list):
+            return None, None, 'department_ids must be a list'
+        seen = set()
+        for raw in raw_ids:
+            try:
+                did = int(raw)
+            except (TypeError, ValueError):
+                return None, None, 'Invalid department ID'
+            if did < 1 or did > len(depts_all):
+                return None, None, 'Invalid department for this college'
+            if did not in seen:
+                seen.add(did)
+                ids.append(did)
+    else:
+        raw_names = data.get('departments', data.get('department'))
+        if raw_names is None:
+            return [], '', None
+        if isinstance(raw_names, str):
+            raw_names = [raw_names] if raw_names.strip() else []
+        wanted = set()
+        for raw in (raw_names or []):
+            key = department_key(raw)
+            if not key:
+                continue
+            match = next((i + 1 for i, d in enumerate(depts_all)
+                          if department_key(d) == key), None)
+            if match is None:
+                return None, None, 'Invalid department for this college'
+            wanted.add(match)
+        ids = sorted(wanted)
+    ids = sorted(set(ids))
+    display = depts_all[ids[0] - 1] if ids else ''
+    return ids, display, None
+
+
+def _student_eligible_department(assessment, student):
+    """Department eligibility by ID when the assessment stores IDs
+    (falling back to the student's canonical department key so legacy
+    students without a saved ID still match); legacy name matching
+    when the assessment has no IDs (blank = All)."""
+    ids = assessment.department_ids or []
+    if ids:
+        s_key = department_key(student.department)
+        if student.department_id:
+            try:
+                if int(student.department_id) in ids:
+                    return True
+            except (TypeError, ValueError):
+                pass
+        # resolve ID -> name key via the college department list
+        college = College.query.get(assessment.college_id)
+        depts = _college_departments(college)
+        wanted_keys = {department_key(depts[i - 1]) for i in ids
+                       if isinstance(i, int) and 1 <= i <= len(depts)}
+        return bool(s_key) and s_key in wanted_keys
+    return _dept_match(assessment.department, student.department)
+
+
 def _assessment_items(assessment):
     return (CollegeAssessmentQuestion.query
             .filter_by(assessment_id=assessment.id)
@@ -203,7 +273,7 @@ def _assigned_students(assessment):
             continue
     for s in students:
         if s.id in explicit_ids or (
-                _dept_match(assessment.department, s.department)
+                _student_eligible_department(assessment, s)
                 and _field_match(assessment.year, s.year)
                 and _field_match(assessment.section, s.section)):
             result.append(s)
@@ -1475,8 +1545,8 @@ def create_assessment():
     student_ids, problem = _validate_student_assignment(college_id, data.get('student_ids'))
     if problem:
         return _error(problem)
-    dept_value, dept_err = _canonical_department(
-        College.query.get(college_id), data.get('department'))
+    dept_ids, dept_value, dept_err = _resolve_department_selection(
+        College.query.get(college_id), data)
     if dept_err:
         return _error(dept_err)
     assessment = CollegeAssessment(
@@ -1484,6 +1554,7 @@ def create_assessment():
         question_type=question_type,
         subject=(data.get('subject') or '').strip(),
         department=dept_value,
+        department_ids=dept_ids,
         year=str(data.get('year') or '').strip(),
         section=str(data.get('section') or '').strip(),
         duration_minutes=max(1, duration), total_marks=total, passing_marks=passing,
@@ -1529,12 +1600,12 @@ def update_assessment(assessment_id):
     for field in ('name', 'subject', 'year', 'section'):
         if field in data:
             setattr(assessment, field, str(data[field] or '').strip())
-    if 'department' in data:
-        dept_value, dept_err = _canonical_department(
-            College.query.get(assessment.college_id), data['department'],
-            allow_existing=assessment.department)
+    if any(k in data for k in ('department_ids', 'departments', 'department')):
+        dept_ids, dept_value, dept_err = _resolve_department_selection(
+            College.query.get(assessment.college_id), data)
         if dept_err:
             return _error(dept_err)
+        assessment.department_ids = dept_ids
         assessment.department = dept_value
     if 'question_type' in data:
         new_type = str(data['question_type'] or '').strip().lower()
