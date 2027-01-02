@@ -398,7 +398,7 @@ function CollegeAdminDashboard() {
   };
 
   const removeAssessment = async (a) => {
-    if (!window.confirm('Are you sure you want to delete this assessment?')) return;
+    if (!window.confirm("Are you sure you want to delete this assessment? It will also be removed from all eligible students' assessment lists.")) return;
     try {
       await collegeAPI.deleteAssessment(a.id);
       flash('Assessment deleted successfully.');

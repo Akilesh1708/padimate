@@ -1511,6 +1511,12 @@ def _validate_assessment_questions(college_id, items):
     return clean, total, None
 
 
+def _get_student_assessment_or_none(assessment_id):
+    """Fetch by ID; None when the assessment was deleted by the teacher
+    (students must get a clear unavailable message, not a bare 404)."""
+    return CollegeAssessment.query.get(assessment_id)
+
+
 def _own_assessment(admin, role, assessment_id):
     assessment = CollegeAssessment.query.get_or_404(assessment_id)
     if role != 'superadmin' and assessment.college_id != admin.college_id:
@@ -1707,7 +1713,7 @@ def delete_assessment(assessment_id):
     except Exception as exc:
         db.session.rollback()
         return _error(f'Could not delete the assessment: {exc}', 500)
-    return jsonify({'success': True}), 200
+    return jsonify({'success': True, 'deleted_assessment_id': assessment.id}), 200
 
 
 # ---------------- Results, analytics, exports ----------------
@@ -2155,7 +2161,9 @@ def start_student_assessment(assessment_id):
     student, err = _require_student()
     if err:
         return err
-    assessment = CollegeAssessment.query.get_or_404(assessment_id)
+    assessment = _get_student_assessment_or_none(assessment_id)
+    if assessment is None:
+        return _error('This assessment is no longer available', 404)
     if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
@@ -2190,7 +2198,9 @@ def record_student_violation(assessment_id):
     student, err = _require_student()
     if err:
         return err
-    assessment = CollegeAssessment.query.get_or_404(assessment_id)
+    assessment = _get_student_assessment_or_none(assessment_id)
+    if assessment is None:
+        return _error('This assessment is no longer available', 404)
     if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     data = request.get_json(silent=True) or {}
@@ -2238,7 +2248,9 @@ def run_student_programming(assessment_id):
     student, err = _require_student()
     if err:
         return err
-    assessment = CollegeAssessment.query.get_or_404(assessment_id)
+    assessment = _get_student_assessment_or_none(assessment_id)
+    if assessment is None:
+        return _error('This assessment is no longer available', 404)
     if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
@@ -2293,7 +2305,9 @@ def get_student_assessment(assessment_id):
     student, err = _require_student()
     if err:
         return err
-    assessment = CollegeAssessment.query.get_or_404(assessment_id)
+    assessment = _get_student_assessment_or_none(assessment_id)
+    if assessment is None:
+        return _error('This assessment is no longer available', 404)
     if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
@@ -2354,7 +2368,9 @@ def submit_student_assessment(assessment_id):
     student, err = _require_student()
     if err:
         return err
-    assessment = CollegeAssessment.query.get_or_404(assessment_id)
+    assessment = _get_student_assessment_or_none(assessment_id)
+    if assessment is None:
+        return _error('This assessment is no longer available', 404)
     if student.college_id != assessment.college_id or not _is_assigned(student, assessment) or not _student_eligible_department(assessment, student):
         return _error('This assessment is not assigned to you', 403)
     if (assessment.status or 'published') != 'published':
