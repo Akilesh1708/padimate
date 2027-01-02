@@ -124,6 +124,32 @@ def _field_match(assessment_value, student_value):
     return False
 
 
+YEAR_OPTIONS = ('Year 1', 'Year 2', 'Year 3', 'Year 4')
+
+
+def _normalize_year(value):
+    """Canonical 'Year N' (1-4) or None. Accepts '2', 'Year 2', '2nd Year'."""
+    digits = re.findall(r'\d+', str(value or ''))
+    if not digits:
+        return None
+    try:
+        n = int(digits[0])
+    except (TypeError, ValueError):
+        return None
+    return f'Year {n}' if 1 <= n <= 4 else None
+
+
+def _year_match(assessment_value, student_value):
+    """Strict year eligibility: blank assessment year = All Years;
+    otherwise the student's saved year must normalize to the same
+    Year N (a student with no saved year never matches a specific year)."""
+    if not str(assessment_value or '').strip():
+        return True
+    a = _normalize_year(assessment_value)
+    s = _normalize_year(student_value)
+    return bool(a) and a == s
+
+
 def _dept_match(assessment_value, student_value):
     """Department targeting match via canonical alias keys: blank
     assessment department matches everyone in the college; a specific
@@ -298,7 +324,7 @@ def _assigned_students(assessment):
     for s in students:
         if s.id in explicit_ids or (
                 _student_eligible_department(assessment, s)
-                and _field_match(assessment.year, s.year)
+                and _year_match(assessment.year, s.year)
                 and _field_match(assessment.section, s.section)):
             result.append(s)
     return result
@@ -1579,13 +1605,17 @@ def create_assessment():
         College.query.get(college_id), data)
     if dept_err:
         return _error(dept_err)
+    year_raw = str(data.get('year') or '').strip()
+    year_value = _normalize_year(year_raw) or ''
+    if year_raw and not year_value:
+        return _error('Invalid year — select Year 1, Year 2, Year 3, Year 4 or All Years')
     assessment = CollegeAssessment(
         college_id=college_id, created_by=admin.id, name=name,
         question_type=question_type,
         subject=(data.get('subject') or '').strip(),
         department=dept_value,
         department_ids=dept_ids,
-        year=str(data.get('year') or '').strip(),
+        year=year_value,
         section=str(data.get('section') or '').strip(),
         duration_minutes=max(1, duration), total_marks=total, passing_marks=passing,
         start_at=_parse_dt(data.get('start_at')), end_at=_parse_dt(data.get('end_at')),
@@ -1627,9 +1657,15 @@ def update_assessment(assessment_id):
     if scope_err:
         return scope_err
     data = request.get_json(silent=True) or {}
-    for field in ('name', 'subject', 'year', 'section'):
+    for field in ('name', 'subject', 'section'):
         if field in data:
             setattr(assessment, field, str(data[field] or '').strip())
+    if 'year' in data:
+        year_raw = str(data['year'] or '').strip()
+        year_norm = _normalize_year(year_raw) or ''
+        if year_raw and not year_norm:
+            return _error('Invalid year — select Year 1, Year 2, Year 3, Year 4 or All Years')
+        assessment.year = year_norm
     if any(k in data for k in ('department_ids', 'departments', 'department')):
         dept_ids, dept_value, dept_err = _resolve_department_selection(
             College.query.get(assessment.college_id), data)

@@ -144,6 +144,11 @@ function Register() {
       setLoading(false);
       return;
     }
+    if (!form.year) {
+      setError('Please select your year');
+      setLoading(false);
+      return;
+    }
     if (!form.register_number.trim()) {
       setError('Please enter your roll number / register number');
       setLoading(false);
@@ -296,8 +301,13 @@ function Register() {
                   </div>
                   <div className="col-6 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Year</label>
-                    <input type="text" name="year" className="form-control" value={form.year} onChange={handleChange} placeholder="e.g. 3"
-                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }} />
+                    <select name="year" className="form-select" value={form.year} onChange={handleChange} required
+                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, color: '#fff', padding: '12px 16px', fontSize: 14 }}>
+                      <option value="" style={{ color: '#111827' }}>Select Your Year</option>
+                      {['Year 1', 'Year 2', 'Year 3', 'Year 4'].map((y) => (
+                        <option key={y} value={y} style={{ color: '#111827' }}>{y}</option>
+                      ))}
+                    </select>
                   </div>
                   <div className="col-6 col-sm-4">
                     <label className="form-label text-white-50 small fw-medium mb-1">Section</label>

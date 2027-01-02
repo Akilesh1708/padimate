@@ -93,6 +93,13 @@ def register():
     # Roll/Register Number: REQUIRED uppercase letters+digits (letters are
     # normalised to uppercase); unique within the same college only.
     import re as _re
+    # Studying year: REQUIRED (Year 1-4 dropdown); stored canonically.
+    _y_digits = _re.findall(r'\d+', str(data.get('year') or ''))
+    _y_num = int(_y_digits[0]) if _y_digits else None
+    if _y_num is None or not (1 <= _y_num <= 4):
+        return jsonify({'error': 'Please select your year (Year 1, Year 2, Year 3 or Year 4)'}), 400
+    year_value = f'Year {_y_num}'
+
     register_number = (data.get('register_number') or data.get('roll_number') or '').strip().upper()
     if not register_number:
         return jsonify({'error': 'Please enter your roll number / register number'}), 400
@@ -114,7 +121,7 @@ def register():
         department_name=department_value,
         department_id=department_id,
         register_number=register_number,
-        year=str(data.get('year') or '').strip() or None,
+        year=year_value,
         section=str(data.get('section') or '').strip() or None,
     )
     student.set_password(password)  # bcrypt-hashed, never stored in plain text
@@ -127,7 +134,8 @@ def register():
                     'college_id': student.college_id, 'college_name': student.college_name,
                     'department': student.department, 'department_name': student.department_name,
                     'department_id': student.department_id,
-                    'register_number': student.register_number},
+                    'register_number': student.register_number,
+                    'year': student.year},
     }), 201
 
 @auth_bp.route('/login', methods=['POST'])

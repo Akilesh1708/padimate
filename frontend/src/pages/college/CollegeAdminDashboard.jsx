@@ -1198,8 +1198,15 @@ function CollegeAdminDashboard() {
                     </div>
                   </div>
                   <div className="col-md-3">
-                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Year (blank = all)</label>
-                    {inp(assessmentForm, 'year', setAssessmentForm, { placeholder: 'e.g. 3' })}
+                    <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Year</label>
+                    <select className="form-control" style={fld} value={assessmentForm.year || ''}
+                      onChange={(e) => setAssessmentForm({ ...assessmentForm, year: e.target.value })}>
+                      <option value="">All Years</option>
+                      {['Year 1', 'Year 2', 'Year 3', 'Year 4'].map((y) => <option key={y} value={y}>{y}</option>)}
+                      {assessmentForm.year && !['Year 1', 'Year 2', 'Year 3', 'Year 4'].includes(assessmentForm.year) && (
+                        <option value={assessmentForm.year}>{assessmentForm.year} (existing)</option>
+                      )}
+                    </select>
                   </div>
                   <div className="col-md-3">
                     <label className="form-label fw-semibold" style={{ fontSize: 12 }}>Section (blank = all)</label>
