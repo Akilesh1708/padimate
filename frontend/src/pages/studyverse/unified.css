@@ -1,0 +1,153 @@
+/* StudyVerse unified simple theme — every tool shares the same background,
+   header, top bar and primary button style. Imported last in each tool page;
+   the body element in selectors raises specificity above the per-tool CSS.
+   Per-tool layouts and functional colours (editor, categories, results) stay. */
+
+/* Page background + text */
+body .sv-img-page,
+body .sv-pdf-page,
+body .sv-notes-page,
+body .sv-q-page,
+body .sv-assign-page,
+body .sv-resume-page,
+body .sv-code-page,
+body .sv-int-page {
+  background: #f6f7fb;
+  color: #1e293b;
+}
+
+/* Same content width everywhere */
+body .sv-img-page .sv-img-shell,
+body .sv-pdf-page .sv-pdf-shell,
+body .sv-notes-page .sv-notes-shell,
+body .sv-q-page .sv-q-shell,
+body .sv-assign-page .sv-assign-shell,
+body .sv-resume-page .sv-resume-shell,
+body .sv-code-page .sv-code-shell,
+body .sv-int-page .sv-int-shell { max-width: 1200px; }
+
+/* Top bar: back link + brand pill */
+body .sv-img-page .sv-img-back, body .sv-pdf-page .sv-pdf-back,
+body .sv-notes-page .sv-notes-back, body .sv-q-page .sv-q-back,
+body .sv-assign-page .sv-assign-back, body .sv-resume-page .sv-resume-back,
+body .sv-code-page .sv-code-back, body .sv-int-page .sv-int-back {
+  color: #334155; background: #fff; border-color: #e2e8f0;
+}
+body .sv-img-page .sv-img-brand, body .sv-pdf-page .sv-pdf-brand,
+body .sv-notes-page .sv-notes-brand, body .sv-q-page .sv-q-brand,
+body .sv-assign-page .sv-assign-brand, body .sv-resume-page .sv-resume-brand,
+body .sv-code-page .sv-code-brand, body .sv-int-page .sv-int-brand {
+  color: #4338ca; background: #eef2ff; border-color: #e0e7ff;
+}
+
+/* Header / hero card — same simple white card on every tool */
+body .sv-img-page .sv-img-hero,
+body .sv-pdf-page .sv-pdf-header,
+body .sv-notes-page .sv-notes-header,
+body .sv-q-page .sv-q-hero,
+body .sv-assign-page .sv-assign-header,
+body .sv-resume-page .sv-resume-header,
+body .sv-int-page .sv-int-header {
+  background: #fff; color: #0f172a; border: 1px solid #e2e8f0;
+  border-radius: 18px; box-shadow: 0 10px 28px -20px rgba(15, 23, 42, .25);
+}
+body .sv-img-page .sv-img-hero { grid-template-columns: minmax(0, 1fr); }
+body .sv-img-page .sv-img-hero-art { display: none; }
+body .sv-code-page .sv-code-hero { margin-bottom: 16px; }
+
+/* Header text */
+body .sv-img-page .sv-img-eyebrow, body .sv-pdf-page .sv-pdf-eyebrow,
+body .sv-notes-page .sv-notes-eyebrow, body .sv-q-page .sv-q-eyebrow,
+body .sv-assign-page .sv-assign-eyebrow, body .sv-resume-page .sv-resume-eyebrow,
+body .sv-code-page .sv-code-eyebrow, body .sv-int-page .sv-int-eyebrow,
+body .sv-code-page .sv-code-prompt { color: #4f46e5; }
+
+body .sv-img-page .sv-img-hero h1,
+body .sv-pdf-page .sv-pdf-header h1,
+body .sv-notes-page .sv-notes-header h1,
+body .sv-q-page .sv-q-hero h1,
+body .sv-assign-page .sv-assign-header h1,
+body .sv-resume-page .sv-resume-header h1,
+body .sv-code-page .sv-code-hero h1,
+body .sv-int-page .sv-int-header h1 { color: #0f172a; }
+
+body .sv-img-page .sv-img-hero h1 span,
+body .sv-q-page .sv-q-hero h1 span,
+body .sv-assign-page .sv-assign-header h1 span,
+body .sv-code-page .sv-code-hero h1 span,
+body .sv-int-page .sv-int-header h1 span { color: #4f46e5; }
+
+body .sv-img-page .sv-img-hero-copy > p,
+body .sv-pdf-page .sv-pdf-header p,
+body .sv-notes-page .sv-notes-header p,
+body .sv-q-page .sv-q-hero-copy > p,
+body .sv-assign-page .sv-assign-header p,
+body .sv-resume-page .sv-resume-header-main > p,
+body .sv-code-page .sv-code-hero p,
+body .sv-int-page .sv-int-header p { color: #64748b; }
+
+/* Header side boxes / badges */
+body .sv-pdf-page .sv-pdf-header-icon {
+  background: #eef2ff; border-color: #e0e7ff; color: #4f46e5;
+}
+body .sv-pdf-page .sv-pdf-header-stats > div,
+body .sv-q-page .sv-q-hero-stats,
+body .sv-assign-page .sv-assign-header-card,
+body .sv-resume-page .sv-resume-progress-box,
+body .sv-int-page .sv-int-header-stats > div {
+  background: #f8fafc; border-color: #e2e8f0; color: #0f172a;
+}
+body .sv-pdf-page .sv-pdf-header-stats strong,
+body .sv-int-page .sv-int-header-stats strong { color: #0f172a; }
+body .sv-pdf-page .sv-pdf-header-stats span,
+body .sv-q-page .sv-q-hero-stats > div span,
+body .sv-q-page .sv-q-hero-stats small,
+body .sv-assign-page .sv-assign-header-card span,
+body .sv-resume-page .sv-resume-progress-label span,
+body .sv-resume-page .sv-resume-progress-box small,
+body .sv-int-page .sv-int-header-stats span { color: #64748b; }
+body .sv-assign-page .sv-assign-header-card i { color: #4f46e5; }
+body .sv-resume-page .sv-resume-progress-track { background: #e2e8f0; }
+body .sv-resume-page .sv-resume-progress-fill { background: #4f46e5; }
+
+body .sv-img-page .sv-img-steps { color: #334155; }
+body .sv-img-page .sv-img-steps span {
+  background: #f8fafc; border-color: #e2e8f0; color: #334155;
+}
+body .sv-img-page .sv-img-steps b { color: #4f46e5; }
+body .sv-img-page .sv-img-steps i { color: #94a3b8; }
+
+body .sv-notes-page .sv-notes-header-badge {
+  background: #f8fafc; border-color: #e2e8f0; color: #334155;
+}
+body .sv-notes-page .sv-notes-header-badge i { color: #4f46e5; }
+
+body .sv-code-page .sv-code-hero-badges span {
+  background: #eef2ff; border-color: #e0e7ff; color: #4338ca;
+}
+
+/* Resume header buttons on the white header */
+body .sv-resume-page .sv-resume-btn.is-ghost {
+  background: #fff; border-color: #e2e8f0; color: #334155;
+}
+body .sv-resume-page .sv-resume-btn.is-ghost:hover:not(:disabled) { background: #f8fafc; }
+body .sv-resume-page .sv-resume-btn.is-soft {
+  background: #eef2ff; color: #4338ca; border-color: #e0e7ff;
+}
+body .sv-resume-page .sv-resume-count { background: #e0e7ff; color: #4338ca; }
+
+/* Primary buttons — same indigo everywhere */
+body .sv-img-page .sv-img-primary-btn,
+body .sv-pdf-page .sv-pdf-send-btn,
+body .sv-pdf-page .sv-pdf-browse-btn,
+body .sv-notes-page .sv-notes-generate-btn,
+body .sv-q-page .sv-q-generate-btn,
+body .sv-assign-page .sv-assign-generate-btn,
+body .sv-resume-page .sv-resume-btn.is-primary,
+body .sv-code-page .sv-code-explain-btn,
+body .sv-int-page .sv-int-start-btn {
+  background: #4f46e5; color: #fff; border-color: #4f46e5;
+  box-shadow: 0 12px 24px -14px rgba(79, 70, 229, .6);
+}
+body .sv-pdf-page .sv-pdf-upload:hover .sv-pdf-browse-btn { background: #4338ca; }
+body .sv-resume-page .sv-resume-btn.is-primary:hover:not(:disabled) { background: #4338ca; }

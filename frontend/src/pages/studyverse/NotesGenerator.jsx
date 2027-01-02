@@ -4,6 +4,7 @@ import { studyverseAPI } from '../../services/api';
 import StudyVerseMarkdown, { getApiError, safeFilename } from './StudyVerseMarkdown';
 import './studyverse.css';
 import './notes.css';
+import './unified.css';
 
 const HISTORY_KEY = 'padimate_sv_notes_history_v1';
 

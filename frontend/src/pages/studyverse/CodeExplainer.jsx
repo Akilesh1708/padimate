@@ -4,6 +4,7 @@ import { studyverseAPI } from '../../services/api';
 import StudyVerseMarkdown, { getApiError } from './StudyVerseMarkdown';
 import './studyverse.css';
 import './code.css';
+import './unified.css';
 
 const LANGUAGES = ['Python', 'Java', 'JavaScript', 'C', 'C++', 'React'];
 

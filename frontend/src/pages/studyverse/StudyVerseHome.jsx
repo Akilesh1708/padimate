@@ -120,8 +120,8 @@ function StudyVerseHome() {
         </div>
 
         <div className="sv-home-section-head" id="sv-home-tools">
-          <h2>Choose your workspace</h2>
-          <p>Every tool has its own layout and workflow — pick the one that fits what you are doing right now.</p>
+          <h2>Choose a tool</h2>
+          <p>All tools follow the same simple design — pick what you need and get started.</p>
         </div>
 
         <div className="sv-home-grid">

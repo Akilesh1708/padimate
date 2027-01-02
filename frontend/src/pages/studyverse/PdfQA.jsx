@@ -4,6 +4,7 @@ import { studyverseAPI } from '../../services/api';
 import StudyVerseMarkdown, { formatBytes, getApiError } from './StudyVerseMarkdown';
 import './studyverse.css';
 import './pdf.css';
+import './unified.css';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const SUGGESTED_QUESTIONS = [

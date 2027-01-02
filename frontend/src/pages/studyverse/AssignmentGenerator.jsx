@@ -4,6 +4,7 @@ import { studyverseAPI } from '../../services/api';
 import StudyVerseMarkdown, { getApiError, safeFilename } from './StudyVerseMarkdown';
 import './studyverse.css';
 import './assignment.css';
+import './unified.css';
 
 const FONT_GROUPS = [
   { label: 'Sans Serif', fonts: ['Arial', 'Helvetica', 'Calibri', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Century Gothic', 'Segoe UI'] },

@@ -4,6 +4,7 @@ import { studyverseAPI } from '../../services/api';
 import StudyVerseMarkdown, { formatBytes, getApiError } from './StudyVerseMarkdown';
 import './studyverse.css';
 import './image.css';
+import './unified.css';
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
 const MAX_BYTES = 10 * 1024 * 1024;

@@ -4,6 +4,7 @@ import { studyverseAPI } from '../../services/api';
 import StudyVerseMarkdown, { getApiError } from './StudyVerseMarkdown';
 import './studyverse.css';
 import './interview.css';
+import './unified.css';
 
 const ROLES = [
   { value: 'Software Engineer', topicHint: 'Data Structures, DBMS, OS', group: 'Engineering' },

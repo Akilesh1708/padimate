@@ -5,6 +5,7 @@ import ResumeTemplatePreview from './ResumeTemplatePreview';
 import StudyVerseMarkdown, { getApiError, safeFilename } from './StudyVerseMarkdown';
 import './studyverse.css';
 import './resume.css';
+import './unified.css';
 
 const DRAFT_KEY = 'padimate_resume_builder_draft_v1';
 
