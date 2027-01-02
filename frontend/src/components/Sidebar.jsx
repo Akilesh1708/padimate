@@ -9,7 +9,6 @@ const links = [
   { to: '/tutor', icon: 'bi-robot', emoji: '🧠', label: 'AI Tutor' },
   { to: '/codearena', icon: 'bi-code-square', emoji: '💻', label: 'Code Arena' },
   { to: '/studyverse', icon: 'bi-rocket-takeoff', emoji: '🚀', label: 'StudyVerse' },
-  { to: '/communication-coach', icon: 'bi-mic', emoji: '🎤', label: 'Communication Coach' },
   { to: '/studyverse/translate', icon: 'bi-globe2', emoji: '🌐', label: 'Language' },
   { to: '/college-assessments', icon: 'bi-mortarboard', emoji: '🎓', label: 'Assessment' },
   { to: '/settings', icon: 'bi-gear', emoji: '⚙️', label: 'Settings' },

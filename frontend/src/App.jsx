@@ -35,7 +35,6 @@ import InterviewPreparation from './pages/studyverse/InterviewPreparation';
 import ResumeBuilder from './pages/studyverse/ResumeBuilder';
 import CodeExplainer from './pages/studyverse/CodeExplainer';
 import LanguageTranslator from './pages/studyverse/LanguageTranslator';
-import CommunicationCoach from './pages/communication-coach/CommunicationCoach';
 import CodeArena from './pages/codearena/CodeArena';
 import Recommendations from './pages/Recommendations';
 import Settings from './pages/Settings';
@@ -86,7 +85,6 @@ function App() {
           <Route path="/studyverse/resume" element={<ProtectedRoute><StudentLayout><ResumeBuilder /></StudentLayout></ProtectedRoute>} />
           <Route path="/studyverse/code" element={<ProtectedRoute><StudentLayout><CodeExplainer /></StudentLayout></ProtectedRoute>} />
           <Route path="/studyverse/translate" element={<ProtectedRoute><StudentLayout><LanguageTranslator /></StudentLayout></ProtectedRoute>} />
-          <Route path="/communication-coach" element={<ProtectedRoute><StudentLayout><CommunicationCoach /></StudentLayout></ProtectedRoute>} />
           <Route path="/codearena" element={<ProtectedRoute><StudentLayout><CodeArena /></StudentLayout></ProtectedRoute>} />
           <Route path="/recommendations" element={<ProtectedRoute><StudentLayout><Recommendations /></StudentLayout></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><StudentLayout><Settings /></StudentLayout></ProtectedRoute>} />

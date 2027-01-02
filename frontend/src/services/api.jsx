@@ -193,17 +193,6 @@ export const studyverseAPI = {
   clearTranslationHistory: () => api.delete('/studyverse/translation-history/clear'),
 };
 
-// Communication Coach API - independent module
-export const communicationCoachAPI = {
-  chat: (data) => api.post('/communication-coach/personality-chat', data),
-  feedback: (data) => api.post('/communication-coach/feedback', data),
-  analyzeSpeech: (data) => api.post('/communication-coach/analyze-speech', data),
-  debate: (data) => api.post('/communication-coach/debate', data),
-  saveHistory: (data) => api.post('/communication-coach/history', data),
-  listHistory: (type) => api.get('/communication-coach/history', { params: type ? { type } : {} }),
-  deleteHistory: (id) => api.delete(`/communication-coach/history/${id}`),
-};
-
 // CodeArena API - independent module
 export const codeArenaAPI = {
   listProblems: (params) => api.get('/codearena/problems', { params }),

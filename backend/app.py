@@ -25,7 +25,6 @@ def create_app():
     from routes.quiz import quiz_bp
     from routes.report import report_bp
     from routes.studyverse import studyverse_bp
-    from routes.communication_coach import communication_coach_bp
     from routes.codearena import codearena_bp
     from routes.college import college_bp
 
@@ -35,7 +34,6 @@ def create_app():
     app.register_blueprint(quiz_bp, url_prefix='/api/quiz')
     app.register_blueprint(report_bp, url_prefix='/api/report')
     app.register_blueprint(studyverse_bp, url_prefix='/api/studyverse')
-    app.register_blueprint(communication_coach_bp, url_prefix='/api/communication-coach')
     app.register_blueprint(codearena_bp, url_prefix='/api/codearena')
     app.register_blueprint(college_bp, url_prefix='/api/college')
 
